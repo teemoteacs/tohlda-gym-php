@@ -426,7 +426,7 @@ export function getDb(overrideSqlitePath?: string): Promise<DbAdapter> {
       const url = pgUrl();
       const adapter = url
         ? createPostgresAdapter(url)
-        : await createSqliteAdapter(path.join(process.cwd(), "storage", "tohlda.sqlite"));
+        : await createSqliteAdapter(path.join(process.cwd(), "storage", "tohlda-v2.sqlite"));
       await initializeSchemaAndSeed(adapter);
       return adapter;
     })();
