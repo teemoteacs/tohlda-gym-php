@@ -100,7 +100,7 @@ final class ReminderEngine
         $expiryFormatted = (new DateTimeImmutable($member->expiresOn))->format('M j, Y');
         $replacements = [
             '{{Name}}' => $member->fullName,
-            '{{GymName}}' => app_env('GYM_NAME', 'IronPulse Fitness Gym'),
+            '{{GymName}}' => app_env('GYM_NAME', 'Tohlda Gym'),
             '{{PlanType}}' => $member->planType->label(),
             '{{ExpiryDate}}' => $expiryFormatted,
             '{{DaysLeft}}' => (string) max(0, $member->daysRemaining),

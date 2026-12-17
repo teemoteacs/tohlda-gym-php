@@ -46,7 +46,7 @@ final class DashboardView
 <header class="app-header">
     <div class="header-inner">
         <div class="brand-group">
-            <div class="brand-mark">IP</div>
+            <div class="brand-mark">TG</div>
             <div class="member-info">
                 <h1 class="brand-title"><?= Format::e($gymName) ?></h1>
                 <p class="brand-subtitle tabular"><?= Format::e($now->format('l, M j, Y · g:i A')) ?></p>

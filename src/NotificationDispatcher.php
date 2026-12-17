@@ -38,7 +38,7 @@ final class NotificationDispatcher
             'apikey' => $apiKey,
             'number' => $phone,
             'message' => $body,
-            'sendername' => app_env('SEMAPHORE_SENDER_NAME', 'IRONPULSE'),
+            'sendername' => app_env('SEMAPHORE_SENDER_NAME', 'TOHLDA'),
         ]);
 
         return $this->postHttp(
@@ -60,7 +60,7 @@ final class NotificationDispatcher
         }
 
         $payload = (string) json_encode([
-            'from' => app_env('MAIL_FROM', 'hello@ironpulse.ph'),
+            'from' => app_env('MAIL_FROM', 'hello@tohldagym.ph'),
             'to' => [$email],
             'subject' => $subject,
             'text' => $body,

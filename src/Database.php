@@ -16,7 +16,7 @@ final class Database
             return self::$pdo;
         }
 
-        $dsn = $overrideDsn ?? app_env('DB_DSN', 'sqlite:' . BASE_PATH . '/storage/gymflow.sqlite');
+        $dsn = $overrideDsn ?? app_env('DB_DSN', 'sqlite:' . BASE_PATH . '/storage/tohlda.sqlite');
         if (str_starts_with($dsn, 'sqlite:') && !str_starts_with($dsn, 'sqlite::memory:')) {
             $relPath = substr($dsn, strlen('sqlite:'));
             if (!str_starts_with($relPath, '/') && !preg_match('/^[A-Za-z]:[\\\\\/]/', $relPath)) {

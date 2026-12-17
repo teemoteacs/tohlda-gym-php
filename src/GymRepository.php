@@ -131,7 +131,7 @@ final class GymRepository
         $this->pdo->beginTransaction();
         try {
             $nextNumber = ((int) $this->pdo->query('SELECT COALESCE(MAX(id), 0) FROM members')->fetchColumn()) + 1001;
-            $memberCode = 'GM-' . $nextNumber;
+            $memberCode = 'TG-' . $nextNumber;
 
             $insertMember = $this->pdo->prepare(
                 'INSERT INTO members (member_code, full_name, phone, email, messenger_psid, preferred_channel, joined_on, notes, created_at)

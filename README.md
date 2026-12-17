@@ -1,6 +1,6 @@
-# GymFlow PHP
+# Tohlda Gym Management System
 
-GymFlow PHP is a pure PHP 8.2 membership, attendance, revenue, and automated reminder system built for gym operations.
+Tohlda Gym Management System is a pure PHP 8.2 membership, attendance, revenue, and automated reminder application built for Tohlda Gym operations.
 
 ## Capabilities
 
@@ -20,8 +20,8 @@ GymFlow PHP is a pure PHP 8.2 membership, attendance, revenue, and automated rem
 1. Clone the repository and enter the project folder:
 
 	```powershell
-	git clone https://github.com/teemoteacs/gymflow-php.git
-	cd gymflow-php
+	git clone git@github.com:teemoteacs/tohlda-gym-php.git
+	cd tohlda-gym-php
 	```
 
 2. Install the team agent skills (`backnotprop/pstack` and `emilkowalski/skills`):
@@ -45,15 +45,15 @@ GymFlow PHP is a pure PHP 8.2 membership, attendance, revenue, and automated rem
 	C:\xampp\php\php.exe -S 127.0.0.1:8080 -t public
 	```
 
-5. Open `http://127.0.0.1:8080` in your browser. If you place the folder inside `C:\xampp\htdocs\gymflow-php`, open `http://localhost/gymflow-php/`.
+5. Open `http://127.0.0.1:8080` in your browser. If you place the folder inside `C:\xampp\htdocs\tohlda-gym-php`, open `http://localhost/tohlda-gym-php/`.
 
 ## Switch to MySQL on XAMPP
 
-1. Create a `gymflow` database in phpMyAdmin or the MySQL CLI.
+1. Create a `tohlda_gym` database in phpMyAdmin or the MySQL CLI.
 2. Update `.env`:
 
 	```ini
-	DB_DSN="mysql:host=127.0.0.1;port=3306;dbname=gymflow;charset=utf8mb4"
+	DB_DSN="mysql:host=127.0.0.1;port=3306;dbname=tohlda_gym;charset=utf8mb4"
 	DB_USER="root"
 	DB_PASS=""
 	```

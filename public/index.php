@@ -183,7 +183,7 @@ $inspected = $inspectId > 0 ? $repo->memberDetail($inspectId, $now) : null;
 $metrics = $repo->dashboardMetrics($now);
 
 echo DashboardView::render([
-    'gymName' => app_env('GYM_NAME', 'IronPulse Fitness Gym'),
+    'gymName' => app_env('GYM_NAME', 'Tohlda Gym'),
     'now' => $now,
     'tab' => $tab,
     'filter' => isset($_GET['filter']) && is_string($_GET['filter']) ? $_GET['filter'] : 'all',
