@@ -121,7 +121,7 @@ final class GymRepository
     ): int {
         $fullName = trim($fullName);
         if ($fullName === '') {
-            throw new InvalidArgumentException('Member full name is required.');
+            throw new InvalidArgumentException("Enter the member's full name.");
         }
 
         $paidTimestamp = ($paidAt ?? new DateTimeImmutable())->format('Y-m-d H:i:s');
@@ -236,7 +236,7 @@ final class GymRepository
         ]);
         $memberId = $stmt->fetchColumn();
         if ($memberId === false) {
-            throw new InvalidArgumentException("No member matched \"{$needle}\".");
+            throw new InvalidArgumentException("No member found for \"{$needle}\". Check the spelling or add them as a new member.");
         }
         $memberId = (int) $memberId;
 

@@ -1,0 +1,200 @@
+.ov-top {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
+  margin-bottom: 16px;
+}
+
+@media (min-width: 1024px) {
+  .ov-top {
+    grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
+    align-items: start;
+  }
+}
+
+.ov-action {
+  display: flex;
+  flex-direction: column;
+  gap: 32px;
+}
+
+.ov-group-head {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.ov-group-head .section-title {
+  margin: 0;
+}
+
+.ov-count {
+  color: var(--text-subtle);
+  font-size: 15px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.ov-more {
+  margin-left: auto;
+  color: var(--text-muted);
+  font-size: 14px;
+  text-underline-offset: 4px;
+}
+
+.ov-action .member-sub {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+  margin-top: 4px;
+}
+
+.ov-code {
+  color: var(--text-subtle);
+  font-variant-numeric: tabular-nums;
+}
+
+.ov-inline {
+  margin: 0;
+}
+
+.ov-action .member-name a,
+.ov-arrival-name {
+  color: inherit;
+  text-decoration: none;
+}
+
+.ov-arrival-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.ov-arrival {
+  display: grid;
+  grid-template-columns: 72px minmax(0, 1fr) auto;
+  align-items: baseline;
+  gap: 12px;
+  padding: 12px 0;
+  border-top: 1px solid var(--line);
+}
+
+.ov-time {
+  color: var(--text-muted);
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+}
+
+.ov-arrival-name {
+  min-width: 0;
+  overflow: hidden;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ov-arrival .ov-code {
+  font-size: 13px;
+}
+
+.ov-numbers {
+  display: grid;
+  gap: 16px;
+  margin-bottom: 16px;
+}
+
+.ov-strip {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  background: var(--surface-grad);
+  overflow: hidden;
+}
+
+@media (min-width: 900px) {
+  .ov-strip {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+
+.ov-stat {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  padding: 16px 20px;
+  border-left: 1px solid var(--line);
+  border-top: 1px solid var(--line);
+  margin: 0 0 -1px -1px;
+  color: inherit;
+  text-decoration: none;
+  transition: background-color 150ms var(--ease-out);
+}
+
+.ov-stat-label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--text-muted);
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.ov-stat-value {
+  font-size: 24px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  line-height: 1.2;
+  font-variant-numeric: tabular-nums;
+}
+
+.ov-stat-sub {
+  color: var(--text-subtle);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+
+.ov-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: var(--radius-pill);
+  flex-shrink: 0;
+}
+
+.ov-dot-warn { background: var(--warn); }
+.ov-dot-urgent { background: var(--urgent); }
+.ov-dot-danger { background: var(--danger); }
+
+a.ov-stat:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  a.ov-stat:hover {
+    background-color: var(--hover);
+  }
+
+  .ov-action .member-name a:hover,
+  .ov-arrival-name:hover,
+  .ov-more:hover {
+    color: var(--text);
+    text-decoration: underline;
+    text-underline-offset: 4px;
+  }
+}
+
+.ov-charts {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
+}
+
+@media (min-width: 1024px) {
+  .ov-charts {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}

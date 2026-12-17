@@ -1,0 +1,14 @@
+{
+  "detector": {
+    "ignoreRules": [],
+    "ignoreFiles": [],
+    "ignoreValues": [
+      {
+        "rule": "overused-font",
+        "value": "geist",
+        "createdAt": "2026-12-17T15:22:37.991Z",
+        "reason": "Agent: user asked to use the general look of the gym website at Documents/tohlda, whose --font-sans is Geist Variable (src/styles/global.css)"
+      }
+    ]
+  }
+}

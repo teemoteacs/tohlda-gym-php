@@ -4,6 +4,7 @@
   document.addEventListener("keydown", (event) => {
     if (
       event.key === "/" &&
+      !document.querySelector("dialog[open], #member-drawer.is-open") &&
       document.activeElement &&
       !["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement.tagName)
     ) {
@@ -86,39 +87,38 @@
     });
   }
 
-  document.querySelectorAll("[data-insert-var]").forEach((chip) => {
-    chip.addEventListener("click", () => {
-      const token = chip.getAttribute("data-insert-var") || "";
-      const targetId = chip.getAttribute("data-target") || "";
-      const textarea = document.getElementById(targetId);
-      if (!textarea) return;
-      const start = textarea.selectionStart ?? textarea.value.length;
-      const end = textarea.selectionEnd ?? textarea.value.length;
-      textarea.value =
-        textarea.value.slice(0, start) + token + textarea.value.slice(end);
-      textarea.focus();
-      const cursor = start + token.length;
-      textarea.setSelectionRange(cursor, cursor);
-    });
+  document.querySelectorAll("[data-dismiss-notice]").forEach((btn) => {
+    btn.addEventListener("click", () => btn.closest(".notice")?.remove());
   });
 
-  const toast = document.getElementById("flash-toast");
-  if (toast) {
-    let timer = setTimeout(() => {
-      toast.classList.add("is-hiding");
-      setTimeout(() => toast.remove(), 340);
-    }, 4500);
+  const themeToggle = document.querySelector("[data-theme-toggle]");
+  const themeLabel = document.querySelector("[data-theme-label]");
+  const applyTheme = (theme) => {
+    document.documentElement.dataset.theme = theme;
+    document.querySelector("meta[name=theme-color]").content = theme === "light" ? "#f4f4f4" : "#000000";
+    if (themeLabel) themeLabel.textContent = theme === "light" ? "Dark mode" : "Light mode";
+  };
+  applyTheme(document.documentElement.dataset.theme || "dark");
+  themeToggle?.addEventListener("click", () => {
+    const next = document.documentElement.dataset.theme === "light" ? "dark" : "light";
+    applyTheme(next);
+    try {
+      localStorage.setItem("tohlda-gym:theme", next);
+    } catch {}
+  });
 
-    document.addEventListener("visibilitychange", () => {
-      if (document.hidden) {
-        clearTimeout(timer);
-      } else {
-        timer = setTimeout(() => {
-          toast.classList.add("is-hiding");
-          setTimeout(() => toast.remove(), 340);
-        }, 3000);
+  const root = document.documentElement;
+  if (root.classList.contains("intro")) {
+    const events = ["pointerdown", "keydown", "wheel"];
+    const end = () => {
+      root.classList.remove("intro");
+      if (location.search === "" || location.search.includes("tab=overview")) {
+        setTimeout(() => document.getElementById("quick-checkin-input")?.focus({ preventScroll: true }), 120);
       }
-    });
+      events.forEach((type) => removeEventListener(type, end, true));
+    };
+    events.forEach((type) => addEventListener(type, end, { capture: true, passive: true }));
+    setTimeout(end, 1900);
   }
 
   const drawer = document.getElementById("member-drawer");
@@ -141,6 +141,7 @@
     backdrop.addEventListener("click", closeDrawer);
   }
   document.addEventListener("keydown", (event) => {
+    if (document.querySelector("dialog[open]")) return;
     if (event.key === "Escape" && drawer?.classList.contains("is-open")) {
       closeDrawer();
     }
