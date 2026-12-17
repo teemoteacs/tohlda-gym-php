@@ -75,7 +75,10 @@ $assert($newExpiry === '2027-01-17', 'Renewing an expired member starts the new 
 $jeromeAfter = $repo->findSnapshot($jerome->id, $now);
 $assert($jeromeAfter !== null && $jeromeAfter->state === MembershipState::Active && $jeromeAfter->isReturning === true, 'Renewal transitions member to Active and Returning cohort');
 
-$css = (string) file_get_contents(BASE_PATH . '/public/assets/app.css');
+$css = implode("\n", array_map(
+    static fn (string $path): string => (string) file_get_contents($path),
+    [BASE_PATH . '/public/assets/app.css', ...(glob(BASE_PATH . '/public/assets/css/*.css') ?: [])]
+));
 $assert(!str_contains($css, 'transition: all'), 'CSS avoids transition: all');
 $assert(!preg_match('/\bease-in\b(?!-out)/', $css), 'CSS avoids sluggish ease-in curves');
 $assert(!str_contains($css, 'scale(0)'), 'CSS avoids scale(0) entry animations');

@@ -1,0 +1,44 @@
+.intro-stage {
+  display: none;
+}
+
+html.intro .intro-stage {
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+  display: grid;
+  place-items: center;
+  background: var(--bg);
+  color: var(--text);
+  animation: intro-leave 300ms var(--ease-out) 1500ms forwards;
+}
+
+.intro-logo {
+  width: min(520px, 78vw);
+  height: auto;
+}
+
+html.intro .intro-logo g[data-line="1"] { clip-path: url(#band-1); }
+html.intro .intro-logo g[data-line="2"] { clip-path: url(#band-2); }
+html.intro .intro-logo g[data-line="3"] { clip-path: url(#band-3); }
+
+html.intro .intro-logo g > path {
+  animation: intro-rise 720ms var(--ease-out) backwards;
+}
+
+html.intro .intro-logo g[data-line="2"] > path { animation-delay: 110ms; }
+html.intro .intro-logo g[data-line="3"] > path { animation-delay: 200ms; }
+
+@keyframes intro-rise {
+  from { transform: translateY(110px); }
+}
+
+@keyframes intro-leave {
+  to { opacity: 0; visibility: hidden; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html.intro .intro-stage {
+    display: none;
+  }
+}

@@ -1,0 +1,75 @@
+.rem-status {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 24px;
+  align-items: start;
+}
+.rem-status-main { min-width: 0; }
+.rem-channels {
+  list-style: none;
+  margin: 16px 0 0;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 20px;
+}
+.rem-channels li { display: inline-flex; align-items: center; gap: 8px; }
+.rem-channel-state { font-size: 0.8125rem; color: var(--text-subtle); }
+.rem-run { margin: 0; display: grid; gap: 8px; max-width: 280px; }
+.rem-run-hint { margin: 0; font-size: 0.8125rem; color: var(--text-subtle); line-height: 1.45; }
+
+.rem-log .rem-when { white-space: nowrap; }
+.rem-text { min-width: 0; }
+.rem-msg { max-width: 44ch; overflow-wrap: anywhere; color: var(--text-muted); line-height: 1.45; }
+
+.rem-templates { display: grid; gap: 8px; }
+.rem-tpl {
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+}
+.rem-tpl summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 16px;
+  min-height: 48px;
+  cursor: pointer;
+  list-style: none;
+}
+.rem-tpl summary::-webkit-details-marker { display: none; }
+.rem-tpl summary::after {
+  content: "";
+  width: 8px;
+  height: 8px;
+  border-right: 2px solid var(--text-subtle);
+  border-bottom: 2px solid var(--text-subtle);
+  transform: rotate(45deg);
+  transition: transform 150ms var(--ease-out);
+  flex: none;
+}
+.rem-tpl[open] summary::after { transform: rotate(225deg); }
+.rem-tpl-name { flex: 1; min-width: 0; font-weight: 600; }
+.rem-tpl[open] summary { border-bottom: 1px solid var(--line); }
+.rem-tpl-form { display: grid; gap: 16px; padding: 16px; }
+.rem-toggle { display: inline-flex; align-items: center; gap: 8px; font-weight: 560; }
+.rem-chips-label { margin: 8px 0 0; font-size: 0.8125rem; color: var(--text-subtle); }
+.rem-tpl-actions { display: flex; justify-content: flex-end; }
+
+.rem-footnote { margin: 4px 0 0; font-size: 0.75rem; color: var(--text-subtle); }
+.rem-footnote code { font-size: 0.75rem; overflow-wrap: anywhere; }
+
+@media (hover: hover) and (pointer: fine) {
+  .rem-tpl summary:hover { background: var(--line); }
+}
+
+@media (max-width: 760px) {
+  .rem-status { grid-template-columns: minmax(0, 1fr); }
+  .rem-run { max-width: none; }
+  .rem-run .btn { width: 100%; }
+  .rem-msg { max-width: none; }
+  .rem-log .rem-when { white-space: normal; }
+}
+.rem-mode-live .section-title { color: var(--ok); }
+.rem-mode-partial .section-title, .rem-mode-preview .section-title { color: var(--warn); }

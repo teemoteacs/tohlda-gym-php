@@ -1,0 +1,133 @@
+.chart {
+  margin: 0;
+  container-type: inline-size;
+  min-width: 0;
+}
+
+.chart-plot {
+  display: grid;
+  grid-template-columns: repeat(var(--cols, 7), minmax(0, 1fr));
+  align-items: end;
+  gap: 4px;
+}
+
+.chart-daily .chart-plot {
+  gap: 8px;
+}
+
+.chart-col {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+
+.chart-track {
+  width: 100%;
+  height: 160px;
+  display: flex;
+  align-items: flex-end;
+  border-bottom: 1px solid var(--line-strong);
+}
+
+.chart-daily .chart-track {
+  height: 120px;
+}
+
+.chart-bar {
+  width: 100%;
+  min-height: 2px;
+  border-radius: 4px 4px 0 0;
+  background: var(--raised);
+  box-shadow: inset 0 0 0 1px var(--line-strong);
+}
+
+.chart-bar.is-zero {
+  background: transparent;
+  box-shadow: none;
+}
+
+.chart-col.is-peak .chart-bar,
+.chart-daily .chart-col.is-now .chart-bar {
+  background: var(--accent);
+  box-shadow: none;
+}
+
+.chart-col.is-now .chart-track {
+  border-bottom: 2px solid var(--text);
+}
+
+.chart-value,
+.chart-label {
+  font-size: 12px;
+  line-height: 16px;
+  min-height: 16px;
+  white-space: nowrap;
+  color: var(--text-subtle);
+  font-variant-numeric: tabular-nums;
+}
+
+.chart-value {
+  color: var(--text-muted);
+}
+
+.chart-col.is-peak .chart-value,
+.chart-col.is-now .chart-label {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.chart-key {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  margin-top: 12px;
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--text-subtle);
+}
+
+.chart-key-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.chart-swatch {
+  width: 12px;
+  height: 12px;
+  border-radius: 2px;
+}
+
+.chart-swatch.is-peak {
+  background: var(--accent);
+}
+
+.chart-swatch.is-now {
+  height: 2px;
+  background: var(--text);
+}
+
+@container (max-width: 560px) {
+  .chart-hourly .chart-plot {
+    gap: 2px;
+  }
+
+  .chart-hourly .chart-col:not(.is-peak) .chart-value {
+    visibility: hidden;
+  }
+
+  .chart-hourly .chart-col.is-minor:not(.is-now) .chart-label {
+    visibility: hidden;
+  }
+
+  .chart-hourly .chart-col.is-now + .chart-col .chart-label,
+  .chart-hourly .chart-col:has(+ .chart-col.is-now) .chart-label {
+    visibility: hidden;
+  }
+
+  .chart-hourly .chart-track {
+    height: 140px;
+  }
+}

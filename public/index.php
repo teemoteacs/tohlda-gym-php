@@ -49,6 +49,9 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
     if (isset($_GET['filter']) && is_string($_GET['filter'])) {
         $redirectUrl .= '&filter=' . rawurlencode($_GET['filter']);
     }
+    if (isset($_GET['q']) && is_string($_GET['q']) && $_GET['q'] !== '') {
+        $redirectUrl .= '&q=' . rawurlencode($_GET['q']);
+    }
     if (isset($_GET['inspect']) && ctype_digit((string) $_GET['inspect'])) {
         $redirectUrl .= '&inspect=' . (int) $_GET['inspect'];
     }
@@ -61,15 +64,17 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
                 if ($result['duplicate']) {
                     $_SESSION['flash'] = [
                         'type' => 'info',
-                        'message' => "{$member->fullName} ({$member->memberCode}) already checked in within the last 10 minutes.",
+                        'message' => "{$member->fullName} ({$member->memberCode}) already checked in less than 10 minutes ago.",
+                        'member_id' => $member->id,
                     ];
                 } else {
                     $warning = !$member->state->isCurrentlyValid()
-                        ? ' · Warning: membership is expired!'
-                        : ' · ' . Format::daysBadgeText($member->daysRemaining);
+                        ? '. Membership expired, renew before they train.'
+                        : '. ' . Format::daysBadgeText($member->daysRemaining) . '.';
                     $_SESSION['flash'] = [
                         'type' => !$member->state->isCurrentlyValid() ? 'error' : 'success',
-                        'message' => "Checked in {$member->fullName} ({$member->memberCode}){$warning}",
+                        'message' => "{$member->fullName} checked in{$warning}",
+                        'member_id' => $member->id,
                     ];
                 }
                 break;
@@ -96,7 +101,7 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
                 $created = $repo->findSnapshot($newId, $now);
                 $_SESSION['flash'] = [
                     'type' => 'success',
-                    'message' => "Registered {$created?->fullName} ({$created?->memberCode}) on {$plan->label()} plan.",
+                    'message' => "{$created?->fullName} ({$created?->memberCode}) added on the {$plan->label()} plan.",
                 ];
                 $redirectUrl = 'index.php?tab=members&inspect=' . $newId;
                 break;
@@ -116,7 +121,7 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
                 $renewed = $repo->findSnapshot($memberId, $now);
                 $_SESSION['flash'] = [
                     'type' => 'success',
-                    'message' => "Renewed {$renewed?->fullName} until " . Format::dateShort($newExpiry) . '.',
+                    'message' => "{$renewed?->fullName} renewed until " . Format::dateShort($newExpiry) . '.',
                 ];
                 break;
 
@@ -124,7 +129,7 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
                 $summary = $reminderEngine->runAutomated($now);
                 $_SESSION['flash'] = [
                     'type' => 'success',
-                    'message' => "Evaluated {$summary['evaluated_members']} members: {$summary['dispatched']} sent, {$summary['skipped_already_sent']} already delivered today.",
+                    'message' => "Checked {$summary['evaluated_members']} members. {$summary['dispatched']} reminders added to the log, {$summary['skipped_already_sent']} skipped because they already got one today.",
                 ];
                 $redirectUrl = 'index.php?tab=reminders';
                 break;
@@ -141,8 +146,10 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
                 $_SESSION['flash'] = [
                     'type' => $ok ? 'success' : 'error',
                     'message' => $ok
-                        ? "Sent {$channel->label()} reminder to {$target->fullName}."
-                        : "Could not send {$channel->label()} reminder to {$target->fullName} (missing contact).",
+                        ? (app_env(match ($channel) { Channel::Sms => 'SEMAPHORE_API_KEY', Channel::Email => 'RESEND_API_KEY', Channel::Messenger => 'META_PAGE_ACCESS_TOKEN' }) !== ''
+                            ? "Sent {$channel->label()} reminder to {$target->fullName}."
+                            : "{$channel->label()} reminder saved as a preview for {$target->fullName}. Nothing was sent.")
+                        : "Could not send {$channel->label()} reminder to {$target->fullName}. No contact on file for that channel.",
                 ];
                 break;
 
@@ -156,7 +163,7 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
                 );
                 $_SESSION['flash'] = [
                     'type' => 'success',
-                    'message' => "Updated template for {$trigger->label()}.",
+                    'message' => "Message saved.",
                 ];
                 $redirectUrl = 'index.php?tab=reminders';
                 break;
