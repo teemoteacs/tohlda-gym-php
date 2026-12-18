@@ -11,7 +11,7 @@ import {
 } from "../src/lib/auth.ts";
 import { toCsv } from "../src/lib/domain.ts";
 import { getDb } from "../src/lib/db.ts";
-import { GymRepository, LOGIN_LOCK_MS, LOGIN_MAX_FAILURES } from "../src/lib/repository.ts";
+import { ADDRESS_MAX_FAILURES, GymRepository, LOGIN_LOCK_MS, LOGIN_MAX_FAILURES } from "../src/lib/repository.ts";
 
 let passed = 0;
 const failed: string[] = [];
@@ -124,6 +124,11 @@ async function main() {
   check((await repo.checkLoginThrottle(keys, 1_000_000 + LOGIN_LOCK_MS + 1)) === 0, "Sign-in lock expires after the lock period");
   await repo.clearLoginFailures(keys);
   check((await repo.checkLoginThrottle(keys, 1_000_500)) === 0, "Clearing failures lifts the lock");
+  for (let i = 0; i < LOGIN_MAX_FAILURES; i++) await repo.recordLoginFailure(["ip:shared-desk"], 2_000_000);
+  check((await repo.checkLoginThrottle(["ip:shared-desk"], 2_000_500)) === 0, "One account's wrong passwords do not lock a shared front-desk address");
+  for (let i = 0; i < ADDRESS_MAX_FAILURES; i++) await repo.recordLoginFailure(["ip:shared-desk"], 2_000_000);
+  check((await repo.checkLoginThrottle(["ip:shared-desk"], 2_000_500)) > 0, "A flood from one address is still locked");
+  await repo.clearLoginFailures(["ip:shared-desk"]);
 
   check(await rejects(() => repo.createStaff({ email: "weak@tohlda.ph", password: "short", fullName: "Weak", role: "staff", branchId: 1 })), "Short staff passwords are rejected");
   check(await rejects(() => repo.createStaff({ email: "x@tohlda.ph", password: "long-enough-pass", fullName: "X", role: "staff", branchId: 99 })), "Staff cannot be assigned to a branch that does not exist");

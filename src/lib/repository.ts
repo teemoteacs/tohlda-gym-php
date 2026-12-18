@@ -75,6 +75,13 @@ export interface DashboardPayload {
 export const LOGIN_WINDOW_MS = 15 * 60 * 1000;
 export const LOGIN_LOCK_MS = 15 * 60 * 1000;
 export const LOGIN_MAX_FAILURES = 5;
+export const ADDRESS_MAX_FAILURES = 40;
+
+function maxFailuresFor(key: string): number {
+  return key.startsWith("ip:") || key.startsWith("kiosk-ip:") || key.startsWith("signup-ip:")
+    ? ADDRESS_MAX_FAILURES
+    : LOGIN_MAX_FAILURES;
+}
 export const RENEW_COOLDOWN_MS = 30_000;
 
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -160,7 +167,7 @@ export class GymRepository {
       const windowStart = Number(row?.window_started_ms ?? 0);
       const inWindow = row !== undefined && nowMs - windowStart < LOGIN_WINDOW_MS;
       const failures = (inWindow ? Number(row.failures) : 0) + 1;
-      const lockedUntil = failures >= LOGIN_MAX_FAILURES ? nowMs + LOGIN_LOCK_MS : 0;
+      const lockedUntil = failures >= maxFailuresFor(key) ? nowMs + LOGIN_LOCK_MS : 0;
       await this.db.execute(
         `INSERT INTO login_attempts (throttle_key, failures, window_started_ms, locked_until_ms)
          VALUES ($1, $2, $3, $4)
