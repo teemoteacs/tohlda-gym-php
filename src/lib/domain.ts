@@ -350,7 +350,10 @@ export function renderTemplateString(template: string, member: MemberSnapshot, g
 
 export function toCsv(headers: string[], rows: Array<Array<string | number | null | undefined>>): string {
   const escapeCell = (val: string | number | null | undefined): string => {
-    const str = val == null ? "" : String(val);
+    let str = val == null ? "" : String(val);
+    if (typeof val === "string" && /^[=+\-@\t\r]/.test(str)) {
+      str = `'${str}`;
+    }
     if (/[",\r\n]/.test(str)) {
       return `"${str.replace(/"/g, '""')}"`;
     }

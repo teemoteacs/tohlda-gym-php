@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { getDb } from "@/lib/db";
 import { GymRepository } from "@/lib/repository";
 import { getSession } from "@/lib/session";
+import { apiFailure, readJson } from "@/lib/http";
 
 export async function GET(
   _request: Request,
@@ -39,7 +40,7 @@ export async function PATCH(
   }
 
   try {
-    const body = (await request.json()) as {
+    const body = (await readJson(request)) as {
       branchId?: number;
       fullName?: string;
       phone?: string;
@@ -59,10 +60,7 @@ export async function PATCH(
     });
     return NextResponse.json({ member });
   } catch (err) {
-    return NextResponse.json(
-      { error: err instanceof Error ? err.message : "Could not update member." },
-      { status: 400 }
-    );
+    return apiFailure(err, "Could not update member.");
   }
 }
 

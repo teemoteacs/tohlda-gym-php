@@ -3,12 +3,15 @@ import path from "node:path";
 import {
   hashPassword,
   resolveAllowedBranchId,
+  signKioskToken,
   signSessionToken,
+  verifyKioskToken,
   verifyPassword,
   verifySessionToken,
 } from "../src/lib/auth.ts";
+import { toCsv } from "../src/lib/domain.ts";
 import { getDb } from "../src/lib/db.ts";
-import { GymRepository } from "../src/lib/repository.ts";
+import { GymRepository, LOGIN_LOCK_MS, LOGIN_MAX_FAILURES } from "../src/lib/repository.ts";
 
 let passed = 0;
 const failed: string[] = [];
@@ -105,6 +108,79 @@ async function main() {
 
   const backup = await repo.exportFullBackupJson();
   check(typeof backup.exportedAt === "string" && (backup.counts as { branches: number }).branches === 2, "Full JSON backup exports both branches and tables");
+
+  const rejects = async (fn: () => Promise<unknown>): Promise<boolean> => {
+    try {
+      await fn();
+      return false;
+    } catch {
+      return true;
+    }
+  };
+
+  const keys = ["ip:test", "acct:lock@tohlda.ph"];
+  for (let i = 0; i < LOGIN_MAX_FAILURES; i++) await repo.recordLoginFailure(keys, 1_000_000);
+  check((await repo.checkLoginThrottle(keys, 1_000_500)) > 0, "Five failed sign-ins lock the account and address");
+  check((await repo.checkLoginThrottle(keys, 1_000_000 + LOGIN_LOCK_MS + 1)) === 0, "Sign-in lock expires after the lock period");
+  await repo.clearLoginFailures(keys);
+  check((await repo.checkLoginThrottle(keys, 1_000_500)) === 0, "Clearing failures lifts the lock");
+
+  check(await rejects(() => repo.createStaff({ email: "weak@tohlda.ph", password: "short", fullName: "Weak", role: "staff", branchId: 1 })), "Short staff passwords are rejected");
+  check(await rejects(() => repo.createStaff({ email: "x@tohlda.ph", password: "long-enough-pass", fullName: "X", role: "staff", branchId: 99 })), "Staff cannot be assigned to a branch that does not exist");
+
+  const extraId = await repo.createStaff({ email: "extra@tohlda.ph", password: "Correct-horse-9", fullName: "Extra Desk", role: "staff", branchId: 1 });
+  await repo.changeOwnPassword(extraId, "Correct-horse-9", "Different-pass-77");
+  check((await repo.authenticate("extra@tohlda.ph", "Different-pass-77")) !== null, "Staff can change their own password");
+  check(await rejects(() => repo.changeOwnPassword(extraId, "wrong-current", "Another-pass-123")), "Password change needs the current password");
+  await repo.toggleStaffActive(extraId, false, admin!.id);
+  check((await repo.getSessionUser(extraId)) === null, "A deactivated account loses its session immediately");
+  check((await repo.authenticate("extra@tohlda.ph", "Correct-horse-9")) === null, "A deactivated account cannot sign in");
+  check(await rejects(() => repo.toggleStaffActive(admin!.id, false, staff1!.id)), "The last active admin cannot be disabled");
+  check((await repo.authenticate("extra@tohlda.ph", "Different-pass-77")) === null, "A deactivated account stays locked out after a password change");
+
+  check(await rejects(() => repo.registerMember({ branchId: 1, fullName: "Bad Date", phone: "", email: "", planType: "monthly", startsOn: "2026-02-31", notes: "", recordedBy: admin!.id })), "Impossible start dates are rejected");
+  check(await rejects(() => repo.registerMember({ branchId: 1, fullName: "Bad Mail", phone: "", email: "nope", planType: "monthly", startsOn: "", notes: "", recordedBy: admin!.id })), "Invalid member email is rejected");
+  check(await rejects(() => repo.registerMember({ branchId: 77, fullName: "Ghost Branch", phone: "", email: "", planType: "monthly", startsOn: "", notes: "", recordedBy: admin!.id })), "Members cannot be added to a missing branch");
+  check(await rejects(() => repo.registerMember({ branchId: 1, fullName: "Dup Phone", phone: "0917 000 1122", email: "", planType: "monthly", startsOn: "", notes: "", recordedBy: admin!.id })), "A phone number is unique across members");
+
+  const second = await repo.registerMember({ branchId: 1, fullName: "Code Check", phone: "", email: "", planType: "monthly", startsOn: "", notes: "", recordedBy: admin!.id });
+  const third = await repo.registerMember({ branchId: 1, fullName: "Code Check Two", phone: "", email: "", planType: "monthly", startsOn: "", notes: "", recordedBy: admin!.id });
+  check(second.memberCode !== third.memberCode && /^TG-1\d{3}$/.test(second.memberCode), "Member codes are unique and derived from the row id");
+
+  check(await rejects(() => repo.recordCheckin({ query: "an", allowedBranchId: null, recordedBy: admin!.id })), "An ambiguous name does not check in the wrong member");
+  check(await rejects(() => repo.recordCheckin({ query: "%", allowedBranchId: null, recordedBy: admin!.id })), "Wildcard characters do not match every member");
+
+  const pin = await repo.issueMemberPin(created.id, 2);
+  check(/^\d{6}$/.test(pin), "Issued member PIN is six digits");
+  check(await rejects(() => repo.issueMemberPin(created.id, 1)), "Staff cannot issue a PIN for another branch");
+  check((await repo.authenticateMember(created.memberCode, pin))?.id === created.id, "Member code and PIN identify the member");
+  check((await repo.authenticateMember("0917-000-1122", pin))?.id === created.id, "Phone number and PIN identify the member");
+  check((await repo.authenticateMember(created.memberCode, "000000")) === null, "A wrong PIN is rejected");
+  check((await repo.authenticateMember(second.memberCode, "123456")) === null, "A member with no PIN cannot check in");
+
+  const kioskHit = await repo.kioskCheckin(created.memberCode, pin, 2);
+  check(kioskHit !== null && kioskHit.firstName === "Elena" && !kioskHit.duplicate, "Kiosk check-in records attendance and returns only the first name");
+  const kioskAgain = await repo.kioskCheckin(created.memberCode, pin, 2);
+  check(kioskAgain !== null && kioskAgain.duplicate, "Kiosk repeat check-in within 10 minutes is a duplicate");
+  check((await repo.kioskCheckin(created.memberCode, pin, 1)) === null, "A kiosk in another branch refuses the member");
+
+  const kioskToken = signKioskToken({ branchId: 2, version: 1 });
+  check(verifyKioskToken(kioskToken)?.branchId === 2, "Kiosk token signs and verifies");
+  check(verifyKioskToken(kioskToken + "x") === null, "Tampered kiosk token is rejected");
+  check(verifySessionToken(kioskToken) === null, "A kiosk token is not accepted as a staff session");
+  const v1 = await repo.getKioskVersion();
+  check((await repo.bumpKioskVersion()) === v1 + 1, "Revoking kiosks bumps the kiosk version");
+
+  const hostile = toCsv(["Name"], [["=HYPERLINK(\"http://evil\")"], ["+1 555"], ["fine"]]);
+  check(hostile.includes("'=HYPERLINK") && hostile.includes("'+1 555") && hostile.includes("\r\nfine"), "CSV export neutralizes spreadsheet formulas");
+  check(JSON.stringify(backup).includes("pin_hash") === false && JSON.stringify(backup).includes("password_hash") === false, "Backup never includes password or PIN hashes");
+
+  const prevEnv = { env: process.env.NODE_ENV, secret: process.env.SESSION_SECRET };
+  Object.assign(process.env, { NODE_ENV: "production" });
+  delete process.env.SESSION_SECRET;
+  check(await rejects(async () => signSessionToken(staff1!)), "Production refuses to sign sessions without SESSION_SECRET");
+  Object.assign(process.env, { NODE_ENV: prevEnv.env ?? "test" });
+  if (prevEnv.secret) process.env.SESSION_SECRET = prevEnv.secret;
 
   const cssFiles = [
     path.join(process.cwd(), "public", "assets", "app.css"),

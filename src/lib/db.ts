@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { neon } from "@neondatabase/serverless";
 import { hashPassword } from "./auth.ts";
+import { isDemoMode, isProduction, validatePassword } from "./config.ts";
 import {
   DEFAULT_TEMPLATES,
   addDays,
@@ -45,7 +46,13 @@ CREATE TABLE IF NOT EXISTS members (
   email VARCHAR(190) NOT NULL DEFAULT '',
   joined_on VARCHAR(10) NOT NULL,
   notes VARCHAR(500) NOT NULL DEFAULT '',
+  pin_hash TEXT NOT NULL DEFAULT '',
   created_at VARCHAR(32) NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS app_settings (
+  setting_key VARCHAR(64) PRIMARY KEY,
+  setting_value VARCHAR(255) NOT NULL
 );
 
 CREATE TABLE IF NOT EXISTS membership_cycles (
@@ -98,6 +105,15 @@ CREATE TABLE IF NOT EXISTS notification_dispatches (
 );
 
 CREATE INDEX IF NOT EXISTS idx_dispatches_at ON notification_dispatches(dispatched_at DESC);
+CREATE INDEX IF NOT EXISTS idx_members_branch ON members(branch_id);
+CREATE INDEX IF NOT EXISTS idx_users_branch ON users(branch_id);
+
+CREATE TABLE IF NOT EXISTS login_attempts (
+  throttle_key VARCHAR(190) PRIMARY KEY,
+  failures INTEGER NOT NULL DEFAULT 0,
+  window_started_ms BIGINT NOT NULL,
+  locked_until_ms BIGINT NOT NULL DEFAULT 0
+);
 `;
 
 const SQLITE_SCHEMA = POSTGRES_SCHEMA.replaceAll("SERIAL PRIMARY KEY", "INTEGER PRIMARY KEY AUTOINCREMENT");
@@ -161,7 +177,41 @@ async function createSqliteAdapter(filePath: string): Promise<DbAdapter> {
   };
 }
 
-async function initializeSchemaAndSeed(adapter: DbAdapter): Promise<void> {
+async function bootstrapProduction(adapter: DbAdapter): Promise<void> {
+  const branchRows = await adapter.query<{ count: number | string }>("SELECT COUNT(*) AS count FROM branches");
+  if (Number(branchRows[0]?.count ?? 0) === 0) {
+    await adapter.execute(
+      "INSERT INTO branches (slug, name, address) VALUES ($1, $2, $3) ON CONFLICT (slug) DO NOTHING",
+      ["branch-1", "Branch 1", ""]
+    );
+    await adapter.execute(
+      "INSERT INTO branches (slug, name, address) VALUES ($1, $2, $3) ON CONFLICT (slug) DO NOTHING",
+      ["branch-2", "Branch 2", ""]
+    );
+  }
+
+  const userRows = await adapter.query<{ count: number | string }>("SELECT COUNT(*) AS count FROM users");
+  if (Number(userRows[0]?.count ?? 0) > 0) return;
+
+  const email = (process.env.BOOTSTRAP_ADMIN_EMAIL ?? "").trim().toLowerCase();
+  const password = process.env.BOOTSTRAP_ADMIN_PASSWORD ?? "";
+  if (!email || !password) {
+    console.warn(
+      "No staff accounts exist. Set BOOTSTRAP_ADMIN_EMAIL and BOOTSTRAP_ADMIN_PASSWORD to create the first admin."
+    );
+    return;
+  }
+  validatePassword(password, email);
+  const { dateTimeStr } = manilaTodayParts();
+  await adapter.execute(
+    `INSERT INTO users (email, password_hash, full_name, role, branch_id, is_active, created_at)
+     VALUES ($1, $2, $3, 'admin', NULL, 1, $4)
+     ON CONFLICT (email) DO NOTHING`,
+    [email, hashPassword(password), "Administrator", dateTimeStr]
+  );
+}
+
+async function initializeSchemaAndSeed(adapter: DbAdapter, demo: boolean): Promise<void> {
   const schema = adapter.dialect === "postgres" ? POSTGRES_SCHEMA : SQLITE_SCHEMA;
   const statements = schema
     .split(";")
@@ -170,6 +220,12 @@ async function initializeSchemaAndSeed(adapter: DbAdapter): Promise<void> {
 
   for (const statement of statements) {
     await adapter.execute(statement);
+  }
+
+  try {
+    await adapter.query("SELECT pin_hash FROM members LIMIT 1");
+  } catch {
+    await adapter.execute("ALTER TABLE members ADD COLUMN pin_hash TEXT NOT NULL DEFAULT ''");
   }
 
   const { dateStr, dateTimeStr } = manilaTodayParts();
@@ -181,6 +237,11 @@ async function initializeSchemaAndSeed(adapter: DbAdapter): Promise<void> {
        ON CONFLICT (trigger_type) DO NOTHING`,
       [tpl.triggerType, tpl.label, tpl.subject, tpl.bodyTemplate, dateTimeStr]
     );
+  }
+
+  if (!demo) {
+    await bootstrapProduction(adapter);
+    return;
   }
 
   const branchRows = await adapter.query<{ count: number | string }>("SELECT COUNT(*) AS count FROM branches");
@@ -416,7 +477,7 @@ export function getDb(overrideSqlitePath?: string): Promise<DbAdapter> {
   if (overrideSqlitePath) {
     return (async () => {
       const adapter = await createSqliteAdapter(overrideSqlitePath);
-      await initializeSchemaAndSeed(adapter);
+      await initializeSchemaAndSeed(adapter, true);
       return adapter;
     })();
   }
@@ -424,12 +485,18 @@ export function getDb(overrideSqlitePath?: string): Promise<DbAdapter> {
   if (!cachedAdapterPromise) {
     cachedAdapterPromise = (async () => {
       const url = pgUrl();
+      if (!url && isProduction()) {
+        throw new Error("DATABASE_URL is required in production.");
+      }
       const adapter = url
         ? createPostgresAdapter(url)
         : await createSqliteAdapter(path.join(process.cwd(), "storage", "tohlda-v2.sqlite"));
-      await initializeSchemaAndSeed(adapter);
+      await initializeSchemaAndSeed(adapter, isDemoMode());
       return adapter;
-    })();
+    })().catch((err) => {
+      cachedAdapterPromise = null;
+      throw err;
+    });
   }
   return cachedAdapterPromise;
 }

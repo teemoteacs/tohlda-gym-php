@@ -1,4 +1,6 @@
-import { hashPassword, verifyPassword } from "./auth.ts";
+import crypto from "node:crypto";
+import { burnPasswordCheck, hashPassword, verifyPassword } from "./auth.ts";
+import { UserError, validatePassword } from "./config.ts";
 import type { DbAdapter } from "./db.ts";
 import {
   type Branch,
@@ -70,6 +72,30 @@ export interface DashboardPayload {
   }>;
 }
 
+export const LOGIN_WINDOW_MS = 15 * 60 * 1000;
+export const LOGIN_LOCK_MS = 15 * 60 * 1000;
+export const LOGIN_MAX_FAILURES = 5;
+
+const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const PHONE_PATTERN = /^[0-9+()\-\s.]{0,40}$/;
+const DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
+
+function cleanContact(input: { phone: string; email: string }): { phone: string; email: string } {
+  const phone = input.phone.trim();
+  const email = input.email.trim();
+  if (!PHONE_PATTERN.test(phone)) throw new UserError("Phone numbers can only contain digits, spaces, + ( ) - and .");
+  if (email && (email.length > 190 || !EMAIL_PATTERN.test(email))) {
+    throw new UserError("Enter a valid email address or leave it blank.");
+  }
+  return { phone, email };
+}
+
+function isRealDate(value: string): boolean {
+  if (!DATE_PATTERN.test(value)) return false;
+  const parsed = new Date(`${value}T00:00:00Z`);
+  return !Number.isNaN(parsed.getTime()) && parsed.toISOString().slice(0, 10) === value;
+}
+
 export class GymRepository {
   private readonly db: DbAdapter;
 
@@ -77,9 +103,106 @@ export class GymRepository {
     this.db = db;
   }
 
+  async checkLoginThrottle(keys: string[], nowMs: number = Date.now()): Promise<number> {
+    let waitMs = 0;
+    for (const key of keys) {
+      const rows = await this.db.query<{ locked_until_ms: number | string }>(
+        "SELECT locked_until_ms FROM login_attempts WHERE throttle_key = $1",
+        [key]
+      );
+      const lockedUntil = Number(rows[0]?.locked_until_ms ?? 0);
+      if (lockedUntil > nowMs) waitMs = Math.max(waitMs, lockedUntil - nowMs);
+    }
+    return waitMs;
+  }
+
+  async recordLoginFailure(keys: string[], nowMs: number = Date.now()): Promise<void> {
+    for (const key of keys) {
+      const rows = await this.db.query<{ failures: number | string; window_started_ms: number | string }>(
+        "SELECT failures, window_started_ms FROM login_attempts WHERE throttle_key = $1",
+        [key]
+      );
+      const row = rows[0];
+      const windowStart = Number(row?.window_started_ms ?? 0);
+      const inWindow = row !== undefined && nowMs - windowStart < LOGIN_WINDOW_MS;
+      const failures = (inWindow ? Number(row.failures) : 0) + 1;
+      const lockedUntil = failures >= LOGIN_MAX_FAILURES ? nowMs + LOGIN_LOCK_MS : 0;
+      await this.db.execute(
+        `INSERT INTO login_attempts (throttle_key, failures, window_started_ms, locked_until_ms)
+         VALUES ($1, $2, $3, $4)
+         ON CONFLICT (throttle_key) DO UPDATE
+         SET failures = $2, window_started_ms = $3, locked_until_ms = $4`,
+        [key, failures, inWindow ? windowStart : nowMs, lockedUntil]
+      );
+    }
+  }
+
+  async clearLoginFailures(keys: string[]): Promise<void> {
+    for (const key of keys) {
+      await this.db.execute("DELETE FROM login_attempts WHERE throttle_key = $1", [key]);
+    }
+  }
+
+  async getSessionUser(userId: number): Promise<SessionUser | null> {
+    const rows = await this.db.query<{
+      id: number;
+      email: string;
+      full_name: string;
+      role: string;
+      branch_id: number | null;
+      branch_name: string | null;
+      is_active: number;
+    }>(
+      `SELECT u.id, u.email, u.full_name, u.role, u.branch_id, b.name AS branch_name, u.is_active
+       FROM users u
+       LEFT JOIN branches b ON b.id = u.branch_id
+       WHERE u.id = $1`,
+      [userId]
+    );
+    const user = rows[0];
+    if (!user || Number(user.is_active) !== 1) return null;
+    return {
+      id: Number(user.id),
+      email: user.email,
+      fullName: user.full_name,
+      role: user.role === "admin" ? "admin" : "staff",
+      branchId: user.branch_id === null ? null : Number(user.branch_id),
+      branchName: user.branch_name ?? null,
+    };
+  }
+
+  async changeOwnPassword(userId: number, currentPassword: string, newPassword: string): Promise<void> {
+    const rows = await this.db.query<{ email: string; password_hash: string }>(
+      "SELECT email, password_hash FROM users WHERE id = $1 AND is_active = 1",
+      [userId]
+    );
+    const user = rows[0];
+    if (!user || !verifyPassword(currentPassword, user.password_hash)) {
+      throw new UserError("The current password is not correct.", 403);
+    }
+    validatePassword(newPassword, user.email);
+    if (newPassword === currentPassword) {
+      throw new UserError("Choose a password you have not used just now.");
+    }
+    await this.db.execute("UPDATE users SET password_hash = $1 WHERE id = $2", [
+      hashPassword(newPassword),
+      userId,
+    ]);
+  }
+
+  async resetStaffPassword(userId: number, newPassword: string): Promise<void> {
+    const rows = await this.db.query<{ email: string }>("SELECT email FROM users WHERE id = $1", [userId]);
+    if (!rows[0]) throw new UserError("Staff account not found.", 404);
+    validatePassword(newPassword, rows[0].email);
+    await this.db.execute("UPDATE users SET password_hash = $1 WHERE id = $2", [
+      hashPassword(newPassword),
+      userId,
+    ]);
+  }
+
   async authenticate(email: string, password: string): Promise<SessionUser | null> {
     const normalized = email.trim().toLowerCase();
-    if (!normalized || !password) return null;
+    if (!normalized || !password || password.length > 200) return null;
 
     const rows = await this.db.query<{
       id: number;
@@ -100,8 +223,12 @@ export class GymRepository {
     );
 
     const user = rows[0];
-    if (!user || Number(user.is_active) !== 1) return null;
-    if (!verifyPassword(password, user.password_hash)) return null;
+    if (!user) {
+      burnPasswordCheck(password);
+      return null;
+    }
+    const passwordOk = verifyPassword(password, user.password_hash);
+    if (!passwordOk || Number(user.is_active) !== 1) return null;
 
     return {
       id: Number(user.id),
@@ -127,7 +254,7 @@ export class GymRepository {
 
   async updateBranch(id: number, name: string, address: string): Promise<void> {
     const cleanName = name.trim();
-    if (!cleanName) throw new Error("Branch name is required.");
+    if (!cleanName) throw new UserError("Branch name is required.");
     await this.db.execute(
       "UPDATE branches SET name = $1, address = $2 WHERE id = $3",
       [cleanName.slice(0, 120), address.trim().slice(0, 240), id]
@@ -171,11 +298,12 @@ export class GymRepository {
   }): Promise<number> {
     const email = input.email.trim().toLowerCase();
     const fullName = input.fullName.trim();
-    if (!email || !email.includes("@")) throw new Error("Enter a valid staff email address.");
-    if (input.password.length < 6) throw new Error("Password must be at least 6 characters.");
-    if (!fullName) throw new Error("Enter the staff member's full name.");
-    if (input.role === "staff" && !input.branchId) {
-      throw new Error("Front-desk staff accounts must be assigned to a branch.");
+    if (!EMAIL_PATTERN.test(email) || email.length > 190) throw new UserError("Enter a valid staff email address.");
+    validatePassword(input.password, email);
+    if (!fullName) throw new UserError("Enter the staff member's full name.");
+    if (input.role === "staff") {
+      if (!input.branchId) throw new UserError("Front-desk staff accounts must be assigned to a branch.");
+      await this.requireBranch(input.branchId);
     }
 
     const existing = await this.db.query<{ id: number }>(
@@ -183,7 +311,7 @@ export class GymRepository {
       [email]
     );
     if (existing.length > 0) {
-      throw new Error("An account with that email already exists.");
+      throw new UserError("An account with that email already exists.");
     }
 
     const { dateTimeStr } = manilaTodayParts();
@@ -204,9 +332,72 @@ export class GymRepository {
 
   async toggleStaffActive(userId: number, active: boolean, actorId: number): Promise<void> {
     if (userId === actorId && !active) {
-      throw new Error("You cannot disable your own active admin session.");
+      throw new UserError("You cannot disable your own account.");
+    }
+    const target = await this.db.query<{ role: string; is_active: number }>(
+      "SELECT role, is_active FROM users WHERE id = $1",
+      [userId]
+    );
+    if (!target[0]) throw new UserError("Staff account not found.", 404);
+    if (!active && target[0].role === "admin" && Number(target[0].is_active) === 1) {
+      const others = await this.db.query<{ count: number | string }>(
+        "SELECT COUNT(*) AS count FROM users WHERE role = 'admin' AND is_active = 1 AND id <> $1",
+        [userId]
+      );
+      if (Number(others[0]?.count ?? 0) === 0) {
+        throw new UserError("Keep at least one active admin account.");
+      }
     }
     await this.db.execute("UPDATE users SET is_active = $1 WHERE id = $2", [active ? 1 : 0, userId]);
+  }
+
+  async assertPhoneFree(phone: string, exceptMemberId: number | null): Promise<void> {
+    const digits = phone.replace(/\D/g, "");
+    if (!digits) return;
+    const rows = await this.db.query<{ id: number }>(
+      `SELECT id FROM members
+       WHERE REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(phone, ' ', ''), '-', ''), '(', ''), ')', ''), '.', '') = $1
+         AND id <> $2
+       LIMIT 1`,
+      [phone.replace(/[\s\-().]/g, ""), exceptMemberId ?? 0]
+    );
+    if (rows[0]) throw new UserError("Another member already uses that phone number.");
+  }
+
+  async issueMemberPin(memberId: number, allowedBranchId: number | null): Promise<string> {
+    const member = await this.findMemberSnapshot(memberId, allowedBranchId);
+    if (!member) throw new UserError("Member not found in your accessible branch.", 404);
+    const pin = String(crypto.randomInt(0, 1_000_000)).padStart(6, "0");
+    await this.db.execute("UPDATE members SET pin_hash = $1 WHERE id = $2", [hashPassword(pin), memberId]);
+    return pin;
+  }
+
+  async authenticateMember(identifier: string, pin: string): Promise<{ id: number } | null> {
+    const raw = identifier.trim();
+    if (!raw || raw.length > 80 || !/^\d{6}$/.test(pin)) {
+      burnPasswordCheck(pin);
+      return null;
+    }
+    const compactPhone = raw.replace(/[\s\-().]/g, "");
+    const rows = await this.db.query<{ id: number; pin_hash: string }>(
+      `SELECT id, pin_hash FROM members
+       WHERE UPPER(member_code) = $1
+          OR (phone <> '' AND REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(phone, ' ', ''), '-', ''), '(', ''), ')', ''), '.', '') = $2)
+       LIMIT 2`,
+      [raw.toUpperCase(), compactPhone]
+    );
+    const candidate = rows.length === 1 ? rows[0] : undefined;
+    if (!candidate || !candidate.pin_hash) {
+      burnPasswordCheck(pin);
+      return null;
+    }
+    return verifyPassword(pin, candidate.pin_hash) ? { id: Number(candidate.id) } : null;
+  }
+
+  async requireBranch(branchId: number): Promise<void> {
+    if (!Number.isInteger(branchId) || branchId <= 0) throw new UserError("Choose a valid branch.");
+    const rows = await this.db.query<{ id: number }>("SELECT id FROM branches WHERE id = $1", [branchId]);
+    if (!rows[0]) throw new UserError("Choose a valid branch.");
   }
 
   async listMemberSnapshots(branchId: number | null, now: Date = new Date()): Promise<MemberSnapshot[]> {
@@ -336,32 +527,36 @@ export class GymRepository {
     now?: Date;
   }): Promise<MemberSnapshot> {
     const fullName = input.fullName.trim();
-    if (!fullName) throw new Error("Enter the member's full name.");
+    if (!fullName) throw new UserError("Enter the member's full name.");
 
     const now = input.now ?? new Date();
     const { dateStr, dateTimeStr } = manilaTodayParts(now);
-    const startsOn = /^\d{4}-\d{2}-\d{2}$/.test(input.startsOn) ? input.startsOn : dateStr;
+    if (input.startsOn && !isRealDate(input.startsOn)) throw new UserError("Enter a valid start date.");
+    const startsOn = input.startsOn || dateStr;
     const expiresOn = computeExpiry(startsOn, input.planType);
+    const contact = cleanContact(input);
+    await this.requireBranch(input.branchId);
+    if (contact.phone) await this.assertPhoneFree(contact.phone, null);
 
-    const maxRows = await this.db.query<{ max_id: number | string | null }>(
-      "SELECT COALESCE(MAX(id), 0) AS max_id FROM members"
-    );
-    const nextCode = `TG-${input.branchId}${String(Number(maxRows[0]?.max_id ?? 0) + 1).padStart(3, "0")}`;
-
+    const placeholderCode = `NEW-${crypto.randomUUID()}`;
     const [created] = await this.db.query<{ id: number }>(
       `INSERT INTO members (branch_id, member_code, full_name, phone, email, joined_on, notes, created_at)
        VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING id`,
       [
         input.branchId,
-        nextCode,
+        placeholderCode,
         fullName.slice(0, 180),
-        input.phone.trim().slice(0, 40),
-        input.email.trim().slice(0, 190),
+        contact.phone,
+        contact.email,
         startsOn,
         input.notes.trim().slice(0, 500),
         dateTimeStr,
       ]
     );
+    await this.db.execute("UPDATE members SET member_code = $1 WHERE id = $2", [
+      `TG-${input.branchId}${String(Number(created.id)).padStart(3, "0")}`,
+      created.id,
+    ]);
 
     await this.db.execute(
       `INSERT INTO membership_cycles (member_id, plan_type, starts_on, expires_on, is_renewal, recorded_by, recorded_at)
@@ -370,7 +565,7 @@ export class GymRepository {
     );
 
     const snapshot = await this.findMemberSnapshot(Number(created.id), null, now);
-    if (!snapshot) throw new Error("Member created but could not be loaded.");
+    if (!snapshot) throw new UserError("Member created but could not be loaded.");
     return snapshot;
   }
 
@@ -385,12 +580,15 @@ export class GymRepository {
     now?: Date;
   }): Promise<MemberSnapshot> {
     const existing = await this.findMemberSnapshot(input.memberId, input.allowedBranchId, input.now);
-    if (!existing) throw new Error("Member not found in your accessible branch.");
+    if (!existing) throw new UserError("Member not found in your accessible branch.");
 
     const fullName = input.fullName.trim();
-    if (!fullName) throw new Error("Enter the member's full name.");
+    if (!fullName) throw new UserError("Enter the member's full name.");
 
     const targetBranch = input.allowedBranchId !== null ? input.allowedBranchId : input.branchId;
+    await this.requireBranch(targetBranch);
+    const contact = cleanContact(input);
+    if (contact.phone) await this.assertPhoneFree(contact.phone, input.memberId);
     await this.db.execute(
       `UPDATE members
        SET branch_id = $1, full_name = $2, phone = $3, email = $4, notes = $5
@@ -398,15 +596,15 @@ export class GymRepository {
       [
         targetBranch,
         fullName.slice(0, 180),
-        input.phone.trim().slice(0, 40),
-        input.email.trim().slice(0, 190),
+        contact.phone,
+        contact.email,
         input.notes.trim().slice(0, 500),
         input.memberId,
       ]
     );
 
     const updated = await this.findMemberSnapshot(input.memberId, input.allowedBranchId, input.now);
-    if (!updated) throw new Error("Member updated but could not be loaded.");
+    if (!updated) throw new UserError("Member updated but could not be loaded.");
     return updated;
   }
 
@@ -420,7 +618,7 @@ export class GymRepository {
     const now = input.now ?? new Date();
     const { dateStr, dateTimeStr } = manilaTodayParts(now);
     const existing = await this.findMemberSnapshot(input.memberId, input.allowedBranchId, now);
-    if (!existing) throw new Error("Member not found in your accessible branch.");
+    if (!existing) throw new UserError("Member not found in your accessible branch.");
 
     const effectiveStart = existing.expiresOn > dateStr ? existing.expiresOn : dateStr;
     const newExpiry = computeExpiry(effectiveStart, input.planType);
@@ -432,7 +630,7 @@ export class GymRepository {
     );
 
     const refreshed = await this.findMemberSnapshot(input.memberId, input.allowedBranchId, now);
-    if (!refreshed) throw new Error("Member renewed but could not be loaded.");
+    if (!refreshed) throw new UserError("Member renewed but could not be loaded.");
     return { member: refreshed, newExpiry };
   }
 
@@ -447,31 +645,58 @@ export class GymRepository {
     now?: Date;
   }): Promise<{ duplicate: boolean; member: MemberSnapshot }> {
     const needle = input.query.trim();
-    if (!needle) throw new Error("Enter a member code or name to check in.");
+    if (!needle) throw new UserError("Enter a member code or name to check in.");
+    if (needle.length > 120) throw new UserError("That search is too long.");
 
-    const now = input.now ?? new Date();
-    const { dateStr, dateTimeStr, hour } = manilaTodayParts(now);
-
-    const params: Array<string | number> = [needle.toUpperCase(), needle, `%${needle.toLowerCase()}%`];
-    const branchFilter = input.allowedBranchId !== null ? "AND branch_id = $4" : "";
+    const params: Array<string | number> = [needle.toUpperCase(), needle];
+    const branchFilter = input.allowedBranchId !== null ? "AND branch_id = $3" : "";
     if (input.allowedBranchId !== null) params.push(input.allowedBranchId);
 
-    const matched = await this.db.query<{ id: number; branch_id: number }>(
-      `SELECT id, branch_id
-       FROM members
-       WHERE (UPPER(member_code) = $1 OR CAST(id AS TEXT) = $2 OR LOWER(full_name) LIKE $3)
-       ${branchFilter}
-       ORDER BY CASE WHEN UPPER(member_code) = $1 THEN 0 ELSE 1 END, id ASC
-       LIMIT 1`,
+    const exact = await this.db.query<{ id: number }>(
+      `SELECT id FROM members
+       WHERE (UPPER(member_code) = $1 OR CAST(id AS TEXT) = $2) ${branchFilter}
+       ORDER BY id ASC LIMIT 1`,
       params
     );
 
-    if (matched.length === 0) {
-      throw new Error(`No member found for "${needle}" in this branch.`);
+    let memberId: number;
+    if (exact[0]) {
+      memberId = Number(exact[0].id);
+    } else {
+      const escaped = needle.toLowerCase().replace(/[\\%_]/g, (c) => `\\${c}`);
+      const nameParams: Array<string | number> = [`%${escaped}%`];
+      const nameBranch = input.allowedBranchId !== null ? "AND branch_id = $2" : "";
+      if (input.allowedBranchId !== null) nameParams.push(input.allowedBranchId);
+      const byName = await this.db.query<{ id: number; member_code: string; full_name: string }>(
+        `SELECT id, member_code, full_name FROM members
+         WHERE LOWER(full_name) LIKE $1 ESCAPE '\\' ${nameBranch}
+         ORDER BY full_name ASC LIMIT 4`,
+        nameParams
+      );
+      if (byName.length === 0) {
+        throw new UserError(`No member found for "${needle}" in this branch.`, 404);
+      }
+      if (byName.length > 1) {
+        const options = byName.map((r) => `${r.full_name} (${r.member_code})`).join(", ");
+        throw new UserError(`More than one member matches. Use the member code: ${options}.`, 409);
+      }
+      memberId = Number(byName[0].id);
     }
 
-    const memberId = Number(matched[0].id);
-    const memberBranchId = Number(matched[0].branch_id);
+    return this.recordAttendance(memberId, input.allowedBranchId, input.recordedBy, input.now);
+  }
+
+  async recordAttendance(
+    memberId: number,
+    allowedBranchId: number | null,
+    recordedBy: number | null,
+    nowInput?: Date
+  ): Promise<{ duplicate: boolean; member: MemberSnapshot }> {
+    const now = nowInput ?? new Date();
+    const { dateStr, dateTimeStr, hour } = manilaTodayParts(now);
+
+    const before = await this.findMemberSnapshot(memberId, allowedBranchId, now);
+    if (!before) throw new UserError("Member not found in your accessible branch.", 404);
 
     const recent = await this.db.query<{ checked_in_at: string }>(
       "SELECT checked_in_at FROM attendance_logs WHERE member_id = $1 ORDER BY checked_in_at DESC LIMIT 1",
@@ -482,21 +707,58 @@ export class GymRepository {
       const prevMs = Date.parse(recent[0].checked_in_at.replace(" ", "T") + "+08:00");
       const nowMs = Date.parse(dateTimeStr.replace(" ", "T") + "+08:00");
       if (!Number.isNaN(prevMs) && !Number.isNaN(nowMs) && Math.abs(nowMs - prevMs) < 600_000) {
-        const snapshot = await this.findMemberSnapshot(memberId, input.allowedBranchId, now);
-        if (!snapshot) throw new Error("Member lookup failed.");
-        return { duplicate: true, member: snapshot };
+        return { duplicate: true, member: before };
       }
     }
 
     await this.db.execute(
       `INSERT INTO attendance_logs (member_id, branch_id, checked_in_at, checkin_date, checkin_hour, recorded_by)
        VALUES ($1, $2, $3, $4, $5, $6)`,
-      [memberId, memberBranchId, dateTimeStr, dateStr, hour, input.recordedBy]
+      [memberId, before.branchId, dateTimeStr, dateStr, hour, recordedBy]
     );
 
-    const snapshot = await this.findMemberSnapshot(memberId, input.allowedBranchId, now);
-    if (!snapshot) throw new Error("Member lookup failed.");
+    const snapshot = await this.findMemberSnapshot(memberId, allowedBranchId, now);
+    if (!snapshot) throw new UserError("Member lookup failed.");
     return { duplicate: false, member: snapshot };
+  }
+
+  async kioskCheckin(
+    identifier: string,
+    pin: string,
+    kioskBranchId: number,
+    now?: Date
+  ): Promise<{ firstName: string; duplicate: boolean; state: MemberSnapshot["state"]; daysRemaining: number } | null> {
+    const found = await this.authenticateMember(identifier, pin);
+    if (!found) return null;
+    const result = await this.recordAttendance(found.id, kioskBranchId, null, now).catch((err) => {
+      if (err instanceof UserError && err.status === 404) return null;
+      throw err;
+    });
+    if (!result) return null;
+    const firstName = result.member.fullName.trim().split(/\s+/)[0] ?? "";
+    return {
+      firstName,
+      duplicate: result.duplicate,
+      state: result.member.state,
+      daysRemaining: result.member.daysRemaining,
+    };
+  }
+
+  async getKioskVersion(): Promise<number> {
+    const rows = await this.db.query<{ setting_value: string }>(
+      "SELECT setting_value FROM app_settings WHERE setting_key = 'kiosk_version'"
+    );
+    return Number(rows[0]?.setting_value ?? 1) || 1;
+  }
+
+  async bumpKioskVersion(): Promise<number> {
+    const next = (await this.getKioskVersion()) + 1;
+    await this.db.execute(
+      `INSERT INTO app_settings (setting_key, setting_value) VALUES ('kiosk_version', $1)
+       ON CONFLICT (setting_key) DO UPDATE SET setting_value = $1`,
+      [String(next)]
+    );
+    return next;
   }
 
   async getDashboard(branchId: number | null, now: Date = new Date()): Promise<DashboardPayload> {
@@ -809,12 +1071,12 @@ export class GymRepository {
     now: Date = new Date()
   ): Promise<{ sent: boolean; live: boolean; memberName: string }> {
     const member = await this.findMemberSnapshot(memberId, allowedBranchId, now);
-    if (!member) throw new Error("Member not found.");
-    if (!member.email) throw new Error("This member has no email address on file.");
+    if (!member) throw new UserError("Member not found.");
+    if (!member.email) throw new UserError("This member has no email address on file.");
 
     const templates = await this.listTemplates();
     const tpl = templates.find((t) => t.triggerType === triggerType);
-    if (!tpl) throw new Error("Template not found.");
+    if (!tpl) throw new UserError("Template not found.");
 
     const { dateTimeStr } = manilaTodayParts(now);
     const anchor = `manual-${dateTimeStr.replace(/[- :]/g, "")}`;
@@ -836,36 +1098,25 @@ export class GymRepository {
   ): Promise<"dispatched" | "duplicate" | "skipped"> {
     if (!member.email) return "skipped";
 
-    const existing = await this.db.query<{ id: number }>(
-      `SELECT id FROM notification_dispatches
-       WHERE member_id = $1 AND trigger_type = $2 AND anchor_date = $3
-       LIMIT 1`,
-      [member.id, triggerType, anchorDate]
-    );
-    if (existing.length > 0) return "duplicate";
-
     const gymName = process.env.GYM_NAME || "TOHLDA Fitness Gym";
-    const subject = renderTemplateString(subjectTpl, member, gymName);
+    const subject = renderTemplateString(subjectTpl, member, gymName).replace(/[\r\n]+/g, " ").slice(0, 190);
     const body = renderTemplateString(bodyTpl, member, gymName);
-    const delivery = await sendFreeResendEmail(member.email, subject, body);
     const { dateTimeStr } = manilaTodayParts(now);
 
-    await this.db.execute(
+    const claimed = await this.db.query<{ id: number }>(
       `INSERT INTO notification_dispatches
         (member_id, trigger_type, anchor_date, recipient, subject, rendered_message, delivery_status, provider_note, dispatched_at)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
-       ON CONFLICT (member_id, trigger_type, anchor_date) DO NOTHING`,
-      [
-        member.id,
-        triggerType,
-        anchorDate,
-        member.email,
-        subject,
-        body,
-        delivery.status,
-        delivery.note,
-        dateTimeStr,
-      ]
+       VALUES ($1, $2, $3, $4, $5, $6, 'pending', '', $7)
+       ON CONFLICT (member_id, trigger_type, anchor_date) DO NOTHING
+       RETURNING id`,
+      [member.id, triggerType, anchorDate, member.email, subject, body, dateTimeStr]
+    );
+    if (claimed.length === 0) return "duplicate";
+
+    const delivery = await sendFreeResendEmail(member.email, subject, body);
+    await this.db.execute(
+      "UPDATE notification_dispatches SET delivery_status = $1, provider_note = $2 WHERE id = $3",
+      [delivery.status, delivery.note.slice(0, 255), claimed[0].id]
     );
 
     return "dispatched";
@@ -942,7 +1193,7 @@ export class GymRepository {
     const [branches, users, members, cycles, attendance, templates, dispatches] = await Promise.all([
       this.db.query("SELECT * FROM branches ORDER BY id ASC"),
       this.db.query("SELECT id, email, full_name, role, branch_id, is_active, created_at FROM users ORDER BY id ASC"),
-      this.db.query("SELECT * FROM members ORDER BY id ASC"),
+      this.db.query("SELECT id, branch_id, member_code, full_name, phone, email, joined_on, notes, created_at FROM members ORDER BY id ASC"),
       this.db.query("SELECT * FROM membership_cycles ORDER BY id ASC"),
       this.db.query("SELECT * FROM attendance_logs ORDER BY id ASC"),
       this.db.query("SELECT * FROM message_templates ORDER BY trigger_type ASC"),

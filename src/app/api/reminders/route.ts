@@ -4,6 +4,7 @@ import { getDb } from "@/lib/db";
 import type { TriggerType } from "@/lib/domain";
 import { GymRepository } from "@/lib/repository";
 import { getSession } from "@/lib/session";
+import { apiFailure, readJson } from "@/lib/http";
 
 const VALID_TRIGGERS = new Set<TriggerType>(["expiry_7d", "expiry_3d", "expiry_0d", "inactive_30d"]);
 
@@ -30,7 +31,7 @@ export async function POST(request: Request) {
   if (!session) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
 
   try {
-    const body = (await request.json()) as {
+    const body = (await readJson(request)) as {
       mode?: "automated" | "manual";
       branchId?: number | string | null;
       memberId?: number;
@@ -52,10 +53,7 @@ export async function POST(request: Request) {
     const summary = await repo.runAutomatedReminders(branchId);
     return NextResponse.json({ summary });
   } catch (err) {
-    return NextResponse.json(
-      { error: err instanceof Error ? err.message : "Reminder action failed." },
-      { status: 400 }
-    );
+    return apiFailure(err, "Reminder action failed.");
   }
 }
 
@@ -67,7 +65,7 @@ export async function PATCH(request: Request) {
   }
 
   try {
-    const body = (await request.json()) as {
+    const body = (await readJson(request)) as {
       triggerType?: string;
       subject?: string;
       bodyTemplate?: string;
@@ -86,9 +84,6 @@ export async function PATCH(request: Request) {
     );
     return NextResponse.json({ ok: true });
   } catch (err) {
-    return NextResponse.json(
-      { error: err instanceof Error ? err.message : "Template update failed." },
-      { status: 400 }
-    );
+    return apiFailure(err, "Template update failed.");
   }
 }

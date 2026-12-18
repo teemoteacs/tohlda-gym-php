@@ -1,16 +1,20 @@
 import crypto from "node:crypto";
+import { sessionSecret } from "./config.ts";
 import type { SessionUser } from "./domain.ts";
 
 export const SESSION_COOKIE_NAME = "tohlda_session";
 
 const SESSION_TTL_SECONDS = 60 * 60 * 24 * 7;
 
-function sessionSecret(): string {
-  const configured = process.env.SESSION_SECRET;
-  if (configured && configured.length >= 16) {
-    return configured;
-  }
-  return "tohlda-local-dev-session-secret-change-in-prod";
+const DUMMY_HASH = hashPasswordSync("tohlda-dummy-password-for-timing");
+
+function hashPasswordSync(password: string): string {
+  const salt = crypto.randomBytes(16).toString("hex");
+  return `${salt}:${crypto.scryptSync(password, salt, 64).toString("hex")}`;
+}
+
+export function burnPasswordCheck(password: string): void {
+  verifyPassword(password, DUMMY_HASH);
 }
 
 export function hashPassword(password: string): string {
@@ -97,4 +101,51 @@ export function resolveAllowedBranchId(
   }
   const parsed = Number(requestedBranchParam);
   return Number.isInteger(parsed) && parsed > 0 ? parsed : null;
+}
+
+export const KIOSK_COOKIE_NAME = "tohlda_kiosk";
+export const KIOSK_TTL_SECONDS = 60 * 60 * 24 * 365;
+
+export interface KioskPayload {
+  branchId: number;
+  version: number;
+}
+
+export function signKioskToken(payload: KioskPayload): string {
+  const body = {
+    kind: "kiosk",
+    branchId: payload.branchId,
+    version: payload.version,
+    exp: Math.floor(Date.now() / 1000) + KIOSK_TTL_SECONDS,
+  };
+  const encoded = Buffer.from(JSON.stringify(body), "utf8").toString("base64url");
+  const sig = crypto.createHmac("sha256", sessionSecret()).update(`kiosk.${encoded}`).digest("base64url");
+  return `${encoded}.${sig}`;
+}
+
+export function verifyKioskToken(token: string | undefined): KioskPayload | null {
+  if (!token) return null;
+  const dot = token.indexOf(".");
+  if (dot <= 0) return null;
+  const encoded = token.slice(0, dot);
+  const provided = Buffer.from(token.slice(dot + 1), "utf8");
+  const expected = Buffer.from(
+    crypto.createHmac("sha256", sessionSecret()).update(`kiosk.${encoded}`).digest("base64url"),
+    "utf8"
+  );
+  if (provided.length !== expected.length || !crypto.timingSafeEqual(provided, expected)) return null;
+  try {
+    const parsed = JSON.parse(Buffer.from(encoded, "base64url").toString("utf8")) as {
+      kind?: string;
+      branchId?: number;
+      version?: number;
+      exp?: number;
+    };
+    if (parsed.kind !== "kiosk") return null;
+    if (typeof parsed.exp !== "number" || parsed.exp < Math.floor(Date.now() / 1000)) return null;
+    if (!Number.isInteger(parsed.branchId) || !Number.isInteger(parsed.version)) return null;
+    return { branchId: Number(parsed.branchId), version: Number(parsed.version) };
+  } catch {
+    return null;
+  }
 }

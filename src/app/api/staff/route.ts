@@ -3,6 +3,7 @@ import { getDb } from "@/lib/db";
 import type { UserRole } from "@/lib/domain";
 import { GymRepository } from "@/lib/repository";
 import { getSession } from "@/lib/session";
+import { apiFailure, readJson } from "@/lib/http";
 
 export async function GET() {
   const session = await getSession();
@@ -20,7 +21,7 @@ export async function POST(request: Request) {
   if (session.role !== "admin") return NextResponse.json({ error: "Forbidden" }, { status: 403 });
 
   try {
-    const body = (await request.json()) as {
+    const body = (await readJson(request)) as {
       kind?: "staff" | "branch";
       email?: string;
       password?: string;
@@ -48,10 +49,7 @@ export async function POST(request: Request) {
     });
     return NextResponse.json({ id }, { status: 201 });
   } catch (err) {
-    return NextResponse.json(
-      { error: err instanceof Error ? err.message : "Staff action failed." },
-      { status: 400 }
-    );
+    return apiFailure(err, "Staff action failed.");
   }
 }
 
@@ -61,14 +59,15 @@ export async function PATCH(request: Request) {
   if (session.role !== "admin") return NextResponse.json({ error: "Forbidden" }, { status: 403 });
 
   try {
-    const body = (await request.json()) as { id?: number; isActive?: boolean };
+    const body = (await readJson(request)) as { id?: number; isActive?: boolean; password?: string };
     const repo = new GymRepository(await getDb());
+    if (typeof body.password === "string") {
+      await repo.resetStaffPassword(Number(body.id), body.password);
+      return NextResponse.json({ ok: true });
+    }
     await repo.toggleStaffActive(Number(body.id), Boolean(body.isActive), session.id);
     return NextResponse.json({ ok: true });
   } catch (err) {
-    return NextResponse.json(
-      { error: err instanceof Error ? err.message : "Could not update staff status." },
-      { status: 400 }
-    );
+    return apiFailure(err, "Could not update staff status.");
   }
 }

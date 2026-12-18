@@ -3,6 +3,7 @@ import { getDb } from "@/lib/db";
 import type { PlanType } from "@/lib/domain";
 import { GymRepository } from "@/lib/repository";
 import { getSession } from "@/lib/session";
+import { apiFailure, readJson } from "@/lib/http";
 
 export async function POST(
   request: Request,
@@ -18,7 +19,7 @@ export async function POST(
   }
 
   try {
-    const body = (await request.json()) as { planType?: string };
+    const body = await readJson<{ planType?: string }>(request);
     const planType: PlanType = body.planType === "annual" ? "annual" : "monthly";
     const allowedBranch = session.role === "admin" ? null : session.branchId;
     const repo = new GymRepository(await getDb());
@@ -30,9 +31,6 @@ export async function POST(
     });
     return NextResponse.json(result);
   } catch (err) {
-    return NextResponse.json(
-      { error: err instanceof Error ? err.message : "Could not renew membership." },
-      { status: 400 }
-    );
+    return apiFailure(err, "Could not renew membership.");
   }
 }

@@ -4,6 +4,7 @@ import { getDb } from "@/lib/db";
 import type { PlanType } from "@/lib/domain";
 import { GymRepository } from "@/lib/repository";
 import { getSession } from "@/lib/session";
+import { apiFailure, readJson } from "@/lib/http";
 
 export async function GET(request: Request) {
   const session = await getSession();
@@ -21,7 +22,7 @@ export async function POST(request: Request) {
   if (!session) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
 
   try {
-    const body = (await request.json()) as {
+    const body = (await readJson(request)) as {
       branchId?: number;
       fullName?: string;
       phone?: string;
@@ -51,11 +52,9 @@ export async function POST(request: Request) {
       recordedBy: session.id,
     });
 
-    return NextResponse.json({ member }, { status: 201 });
+    const pin = await repo.issueMemberPin(member.id, null);
+    return NextResponse.json({ member, pin }, { status: 201, headers: { "Cache-Control": "no-store" } });
   } catch (err) {
-    return NextResponse.json(
-      { error: err instanceof Error ? err.message : "Could not register member." },
-      { status: 400 }
-    );
+    return apiFailure(err, "Could not register member.");
   }
 }
