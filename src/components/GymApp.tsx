@@ -1,7 +1,7 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useEffect, useId, useMemo, useRef, useState, type FormEvent, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type FormEvent, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, type CSSProperties } from "react";
 import {
   type Branch,
   type DispatchLog,
@@ -84,6 +84,7 @@ export function GymApp({
 }: Props) {
   const router = useRouter();
   const checkinRef = useRef<HTMLInputElement>(null);
+  const fid = useId();
 
   const [user] = useState<SessionUser>(initialUser);
   const [tab, setTab] = useState<TabKey>("overview");
@@ -149,6 +150,29 @@ export function GymApp({
     branchId: initialBranches[0]?.id ?? 1,
   });
 
+  // Active tab lives in ?tab= so Back and Forward move between tabs without a reload.
+  const tabFromUrl = useCallback((): TabKey => {
+    const raw = new URLSearchParams(window.location.search).get("tab");
+    const allowed: TabKey[] = ["overview", "members", "signups", "attendance", "reminders"];
+    if (user.role === "admin") allowed.push("staff");
+    return allowed.find((t) => t === raw) ?? "overview";
+  }, [user.role]);
+
+  function goTab(next: TabKey) {
+    setTab(next);
+    const url = new URL(window.location.href);
+    if (next === "overview") url.searchParams.delete("tab");
+    else url.searchParams.set("tab", next);
+    if (url.href !== window.location.href) window.history.pushState(window.history.state, "", url);
+  }
+
+  useEffect(() => {
+    setTab(tabFromUrl());
+    const onPop = () => setTab(tabFromUrl());
+    window.addEventListener("popstate", onPop);
+    return () => window.removeEventListener("popstate", onPop);
+  }, [tabFromUrl]);
+
   useEffect(() => {
     const current = document.documentElement.dataset.theme === "light" ? "light" : "dark";
     setTheme(current);
@@ -164,12 +188,6 @@ export function GymApp({
         e.preventDefault();
         checkinRef.current?.focus();
         checkinRef.current?.select();
-      }
-      if (e.key === "Escape") {
-        setShowRegister(false);
-        setRenewTarget(null);
-        setEditTarget(null);
-        setDrawerDetail(null);
       }
     }
     window.addEventListener("keydown", onKey);
@@ -323,6 +341,10 @@ export function GymApp({
   }
 
   async function handleLogout() {
+    try {
+      localStorage.removeItem("tohlda-gym:intro-seen");
+      sessionStorage.removeItem("tohlda-gym:intro-seen");
+    } catch {}
     await api("/api/auth/logout", { method: "POST" });
     router.push("/login");
     router.refresh();
@@ -726,7 +748,7 @@ export function GymApp({
           href="#main"
           onClick={(e) => {
             e.preventDefault();
-            setTab("overview");
+            goTab("overview");
           }}
         >
           <TohldaLogo className="brand-logo" />
@@ -736,7 +758,7 @@ export function GymApp({
           <button
             type="button"
             className={`nav-link${tab === "overview" ? " is-active" : ""}`}
-            onClick={() => setTab("overview")}
+            onClick={() => goTab("overview")}
           >
             <span className="nav-long">Front desk</span>
             <span className="nav-short">Desk</span>
@@ -744,7 +766,7 @@ export function GymApp({
           <button
             type="button"
             className={`nav-link${tab === "members" ? " is-active" : ""}`}
-            onClick={() => setTab("members")}
+            onClick={() => goTab("members")}
           >
             <span>Members</span>
             <span className="nav-count tabular">{dashboard.counts.total}</span>
@@ -752,7 +774,7 @@ export function GymApp({
           <button
             type="button"
             className={`nav-link${tab === "signups" ? " is-active" : ""}`}
-            onClick={() => setTab("signups")}
+            onClick={() => goTab("signups")}
             aria-label={signupOpen > 0 ? `Sign-ups, ${signupOpen} waiting` : undefined}
           >
             <span>Sign-ups</span>
@@ -765,7 +787,7 @@ export function GymApp({
           <button
             type="button"
             className={`nav-link${tab === "attendance" ? " is-active" : ""}`}
-            onClick={() => setTab("attendance")}
+            onClick={() => goTab("attendance")}
           >
             <span className="nav-long">Attendance</span>
             <span className="nav-short">Visits</span>
@@ -774,7 +796,7 @@ export function GymApp({
           <button
             type="button"
             className={`nav-link${tab === "reminders" ? " is-active" : ""}`}
-            onClick={() => setTab("reminders")}
+            onClick={() => goTab("reminders")}
           >
             <span className="nav-long">Reminders</span>
             <span className="nav-short">Remind</span>
@@ -784,7 +806,7 @@ export function GymApp({
             <button
               type="button"
               className={`nav-link${tab === "staff" ? " is-active" : ""}`}
-              onClick={() => setTab("staff")}
+              onClick={() => goTab("staff")}
             >
               <span className="nav-long">Staff &amp; Branches</span>
               <span className="nav-short">Staff</span>
@@ -983,7 +1005,7 @@ export function GymApp({
                       style={{ padding: 0, height: "auto" }}
                       onClick={() => {
                         setMemberFilter("expired");
-                        setTab("members");
+                        goTab("members");
                       }}
                     >
                       View expired list →
@@ -1221,6 +1243,7 @@ export function GymApp({
 
                 <input
                   type="search"
+                  aria-label="Filter members"
                   value={memberSearch}
                   onChange={(e) => setMemberSearch(e.target.value)}
                   placeholder="Filter by name, code, phone, branch"
@@ -1455,8 +1478,8 @@ export function GymApp({
                       </label>
                     </div>
                     <div className="form-field" style={{ marginBottom: 10 }}>
-                      <label>Subject</label>
-                      <input
+                      <label htmlFor={`${fid}-tpl-${tpl.triggerType}-subject`}>Subject</label>
+                      <input id={`${fid}-tpl-${tpl.triggerType}-subject`}
                         type="text"
                         value={tpl.subject}
                         disabled={user.role !== "admin"}
@@ -1468,8 +1491,8 @@ export function GymApp({
                       />
                     </div>
                     <div className="form-field">
-                      <label>Message body</label>
-                      <textarea
+                      <label htmlFor={`${fid}-tpl-${tpl.triggerType}-body`}>Message body</label>
+                      <textarea id={`${fid}-tpl-${tpl.triggerType}-body`}
                         value={tpl.bodyTemplate}
                         disabled={user.role !== "admin"}
                         onChange={(e) => {
@@ -1574,8 +1597,8 @@ export function GymApp({
                       <div key={b.id} className="row-item" style={{ flexDirection: "column", gap: 8 }}>
                         <div className="form-2col" style={{ width: "100%" }}>
                           <div className="form-field">
-                            <label>Branch {b.id} name</label>
-                            <input
+                            <label htmlFor={`${fid}-branch-${b.id}-name`}>Branch {b.id} name</label>
+                            <input id={`${fid}-branch-${b.id}-name`}
                               type="text"
                               value={b.name}
                               onChange={(e) => {
@@ -1586,8 +1609,8 @@ export function GymApp({
                             />
                           </div>
                           <div className="form-field">
-                            <label>Address or floor</label>
-                            <input
+                            <label htmlFor={`${fid}-branch-${b.id}-address`}>Address or floor</label>
+                            <input id={`${fid}-branch-${b.id}-address`}
                               type="text"
                               value={b.address}
                               onChange={(e) => {
@@ -1617,8 +1640,8 @@ export function GymApp({
                   <h2 style={{ fontSize: 15, fontWeight: 600, marginBottom: 12 }}>Add Admin or Front-Desk Staff</h2>
                   <form className="form-2col" onSubmit={handleCreateStaff}>
                     <div className="form-field is-full">
-                      <label>Full name</label>
-                      <input
+                      <label htmlFor={`${fid}-full-name-0`}>Full name</label>
+                      <input id={`${fid}-full-name-0`}
                         type="text"
                         required
                         value={staffForm.fullName}
@@ -1627,8 +1650,8 @@ export function GymApp({
                       />
                     </div>
                     <div className="form-field">
-                      <label>Email</label>
-                      <input
+                      <label htmlFor={`${fid}-email-0`}>Email</label>
+                      <input id={`${fid}-email-0`}
                         type="email"
                         required
                         value={staffForm.email}
@@ -1637,18 +1660,18 @@ export function GymApp({
                       />
                     </div>
                     <div className="form-field">
-                      <label>Password (min 6 chars)</label>
-                      <input
+                      <label htmlFor={`${fid}-staff-password`}>Password (10 or more characters)</label>
+                      <input id={`${fid}-staff-password`}
                         type="password"
                         required
-                        minLength={6}
+                        minLength={10}
                         value={staffForm.password}
                         onChange={(e) => setStaffForm({ ...staffForm, password: e.target.value })}
                       />
                     </div>
                     <div className="form-field">
-                      <label>Role</label>
-                      <select
+                      <label htmlFor={`${fid}-role-0`}>Role</label>
+                      <select id={`${fid}-role-0`}
                         value={staffForm.role}
                         onChange={(e) =>
                           setStaffForm({ ...staffForm, role: e.target.value === "admin" ? "admin" : "staff" })
@@ -1660,8 +1683,8 @@ export function GymApp({
                     </div>
                     {staffForm.role === "staff" && (
                       <div className="form-field">
-                        <label>Assigned branch</label>
-                        <select
+                        <label htmlFor={`${fid}-assigned-branch-0`}>Assigned branch</label>
+                        <select id={`${fid}-assigned-branch-0`}
                           value={staffForm.branchId}
                           onChange={(e) => setStaffForm({ ...staffForm, branchId: Number(e.target.value) })}
                         >
@@ -1745,18 +1768,11 @@ export function GymApp({
       </div>
 
       {showRegister && (
-        <div className="modal-backdrop" onClick={() => setShowRegister(false)}>
-          <div className="modal-box" onClick={(e) => e.stopPropagation()}>
-            <div className="branch-bar">
-              <h2 style={{ fontSize: 17, fontWeight: 600 }}>Register new member</h2>
-              <button type="button" className="btn btn-ghost btn-sm" onClick={() => setShowRegister(false)}>
-                Close
-              </button>
-            </div>
+        <Dialog title="Register new member" onClose={() => setShowRegister(false)}>
             <form className="form-2col" onSubmit={handleRegister}>
               <div className="form-field is-full">
-                <label>Full name</label>
-                <input
+                <label htmlFor={`${fid}-full-name-1`}>Full name</label>
+                <input id={`${fid}-full-name-1`}
                   type="text"
                   required
                   value={regForm.fullName}
@@ -1766,8 +1782,8 @@ export function GymApp({
               </div>
               {user.role === "admin" && (
                 <div className="form-field">
-                  <label>Branch</label>
-                  <select
+                  <label htmlFor={`${fid}-branch-0`}>Branch</label>
+                  <select id={`${fid}-branch-0`}
                     value={regForm.branchId}
                     onChange={(e) => setRegForm({ ...regForm, branchId: Number(e.target.value) })}
                   >
@@ -1780,8 +1796,8 @@ export function GymApp({
                 </div>
               )}
               <div className="form-field">
-                <label>Membership plan</label>
-                <select
+                <label htmlFor={`${fid}-membership-plan-0`}>Membership plan</label>
+                <select id={`${fid}-membership-plan-0`}
                   value={regForm.planType}
                   onChange={(e) =>
                     setRegForm({ ...regForm, planType: e.target.value === "annual" ? "annual" : "monthly" })
@@ -1792,8 +1808,8 @@ export function GymApp({
                 </select>
               </div>
               <div className="form-field">
-                <label>Mobile number</label>
-                <input
+                <label htmlFor={`${fid}-mobile-number-0`}>Mobile number</label>
+                <input id={`${fid}-mobile-number-0`}
                   type="tel"
                   value={regForm.phone}
                   onChange={(e) => setRegForm({ ...regForm, phone: e.target.value })}
@@ -1801,8 +1817,8 @@ export function GymApp({
                 />
               </div>
               <div className="form-field">
-                <label>Email address (for reminders)</label>
-                <input
+                <label htmlFor={`${fid}-email-address-for-remind-0`}>Email address (for reminders)</label>
+                <input id={`${fid}-email-address-for-remind-0`}
                   type="email"
                   value={regForm.email}
                   onChange={(e) => setRegForm({ ...regForm, email: e.target.value })}
@@ -1810,8 +1826,8 @@ export function GymApp({
                 />
               </div>
               <div className="form-field">
-                <label>Start date</label>
-                <input
+                <label htmlFor={`${fid}-start-date-0`}>Start date</label>
+                <input id={`${fid}-start-date-0`}
                   type="date"
                   required
                   value={regForm.startsOn}
@@ -1819,8 +1835,8 @@ export function GymApp({
                 />
               </div>
               <div className="form-field is-full">
-                <label>Notes</label>
-                <input
+                <label htmlFor={`${fid}-notes-0`}>Notes</label>
+                <input id={`${fid}-notes-0`}
                   type="text"
                   value={regForm.notes}
                   onChange={(e) => setRegForm({ ...regForm, notes: e.target.value })}
@@ -1836,23 +1852,15 @@ export function GymApp({
                 </button>
               </div>
             </form>
-          </div>
-        </div>
+        </Dialog>
       )}
 
       {editTarget && (
-        <div className="modal-backdrop" onClick={() => setEditTarget(null)}>
-          <div className="modal-box" onClick={(e) => e.stopPropagation()}>
-            <div className="branch-bar">
-              <h2 style={{ fontSize: 17, fontWeight: 600 }}>Edit member · {editTarget.memberCode}</h2>
-              <button type="button" className="btn btn-ghost btn-sm" onClick={() => setEditTarget(null)}>
-                Close
-              </button>
-            </div>
+        <Dialog title={`Edit member · ${editTarget.memberCode}`} onClose={() => setEditTarget(null)}>
             <form className="form-2col" onSubmit={handleEditSave}>
               <div className="form-field is-full">
-                <label>Full name</label>
-                <input
+                <label htmlFor={`${fid}-full-name-2`}>Full name</label>
+                <input id={`${fid}-full-name-2`}
                   type="text"
                   required
                   value={editForm.fullName}
@@ -1861,8 +1869,8 @@ export function GymApp({
               </div>
               {user.role === "admin" && (
                 <div className="form-field is-full">
-                  <label>Branch</label>
-                  <select
+                  <label htmlFor={`${fid}-branch-1`}>Branch</label>
+                  <select id={`${fid}-branch-1`}
                     value={editForm.branchId}
                     onChange={(e) => setEditForm({ ...editForm, branchId: Number(e.target.value) })}
                   >
@@ -1875,24 +1883,24 @@ export function GymApp({
                 </div>
               )}
               <div className="form-field">
-                <label>Phone</label>
-                <input
+                <label htmlFor={`${fid}-phone-0`}>Phone</label>
+                <input id={`${fid}-phone-0`}
                   type="tel"
                   value={editForm.phone}
                   onChange={(e) => setEditForm({ ...editForm, phone: e.target.value })}
                 />
               </div>
               <div className="form-field">
-                <label>Email</label>
-                <input
+                <label htmlFor={`${fid}-email-1`}>Email</label>
+                <input id={`${fid}-email-1`}
                   type="email"
                   value={editForm.email}
                   onChange={(e) => setEditForm({ ...editForm, email: e.target.value })}
                 />
               </div>
               <div className="form-field is-full">
-                <label>Notes</label>
-                <input
+                <label htmlFor={`${fid}-notes-1`}>Notes</label>
+                <input id={`${fid}-notes-1`}
                   type="text"
                   value={editForm.notes}
                   onChange={(e) => setEditForm({ ...editForm, notes: e.target.value })}
@@ -1907,64 +1915,18 @@ export function GymApp({
                 </button>
               </div>
             </form>
-          </div>
-        </div>
-      )}
-
-      {renewTarget && (
-        <div className="modal-backdrop" onClick={() => setRenewTarget(null)}>
-          <div className="modal-box" onClick={(e) => e.stopPropagation()}>
-            <div className="branch-bar">
-              <h2 style={{ fontSize: 17, fontWeight: 600 }}>Renew · {renewTarget.fullName}</h2>
-              <button type="button" className="btn btn-ghost btn-sm" onClick={() => setRenewTarget(null)}>
-                Close
-              </button>
-            </div>
-            <p className="row-sub tabular">
-              Current expiry: {formatShortDate(renewTarget.expiresOn)} ({formatDaysBadge(renewTarget.daysRemaining)})
-            </p>
-            <form className="form-2col" onSubmit={handleRenew}>
-              <div className="form-field is-full">
-                <label>Extend membership by</label>
-                <select
-                  value={renewPlan}
-                  onChange={(e) => setRenewPlan(e.target.value === "annual" ? "annual" : "monthly")}
-                >
-                  <option value="monthly">Monthly (+1 month)</option>
-                  <option value="annual">Annual (+1 year)</option>
-                </select>
-              </div>
-              <div className="form-field is-full" style={{ flexDirection: "row", justifyContent: "flex-end", gap: 8 }}>
-                <button type="button" className="btn btn-secondary" onClick={() => setRenewTarget(null)}>
-                  Cancel
-                </button>
-                <button type="submit" className="btn btn-primary" disabled={busy}>
-                  Confirm renewal
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
+        </Dialog>
       )}
 
       {drawerDetail && (
-        <div className="modal-backdrop" style={{ placeItems: "stretch", justifyItems: "end", padding: 0 }} onClick={() => setDrawerDetail(null)}>
-          <div
-            className="modal-box"
-            style={{ width: "min(480px, 100vw)", maxHeight: "100dvh", height: "100dvh", borderRadius: 0 }}
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="branch-bar">
-              <div>
-                <h2 style={{ fontSize: 17, fontWeight: 600 }}>{drawerDetail.snapshot.fullName}</h2>
-                <p className="row-sub tabular">
-                  {drawerDetail.snapshot.memberCode} · {drawerDetail.snapshot.branchName}
-                </p>
-              </div>
-              <button type="button" className="btn btn-ghost btn-sm" onClick={() => setDrawerDetail(null)}>
-                Close
-              </button>
-            </div>
+        <Dialog
+          title={drawerDetail.snapshot.fullName}
+          subtitle={`${drawerDetail.snapshot.memberCode} · ${drawerDetail.snapshot.branchName}`}
+          onClose={() => setDrawerDetail(null)}
+          layerClassName="drawer-layer"
+          backdropStyle={{ placeItems: "stretch", justifyItems: "end", padding: 0 }}
+          boxStyle={{ width: "min(480px, 100vw)", maxHeight: "100dvh", height: "100dvh", borderRadius: 0 }}
+        >
 
             <div className="row-btns">
               <span className={`pill-tag is-${stateTone(drawerDetail.snapshot.state)}`}>
@@ -2048,8 +2010,35 @@ export function GymApp({
                 )}
               </div>
             </div>
-          </div>
-        </div>
+        </Dialog>
+      )}
+
+      {renewTarget && (
+        <Dialog title={`Renew · ${renewTarget.fullName}`} onClose={() => setRenewTarget(null)}>
+            <p className="row-sub tabular">
+              Current expiry: {formatShortDate(renewTarget.expiresOn)} ({formatDaysBadge(renewTarget.daysRemaining)})
+            </p>
+            <form className="form-2col" onSubmit={handleRenew}>
+              <div className="form-field is-full">
+                <label htmlFor={`${fid}-extend-membership-by-0`}>Extend membership by</label>
+                <select id={`${fid}-extend-membership-by-0`}
+                  value={renewPlan}
+                  onChange={(e) => setRenewPlan(e.target.value === "annual" ? "annual" : "monthly")}
+                >
+                  <option value="monthly">Monthly (+1 month)</option>
+                  <option value="annual">Annual (+1 year)</option>
+                </select>
+              </div>
+              <div className="form-field is-full" style={{ flexDirection: "row", justifyContent: "flex-end", gap: 8 }}>
+                <button type="button" className="btn btn-secondary" onClick={() => setRenewTarget(null)}>
+                  Cancel
+                </button>
+                <button type="submit" className="btn btn-primary" disabled={busy}>
+                  Confirm renewal
+                </button>
+              </div>
+            </form>
+        </Dialog>
       )}
 
       {showAccount && (
@@ -2150,11 +2139,19 @@ function Dialog({
   onClose,
   children,
   className,
+  subtitle,
+  layerClassName = "dialog-layer",
+  backdropStyle,
+  boxStyle,
 }: {
   title: string;
   onClose: () => void;
   children: ReactNode;
   className?: string;
+  subtitle?: string;
+  layerClassName?: string;
+  backdropStyle?: CSSProperties;
+  boxStyle?: CSSProperties;
 }) {
   const boxRef = useRef<HTMLDivElement>(null);
   const titleId = useId();
@@ -2213,21 +2210,31 @@ function Dialog({
   }
 
   return (
-    <div className="modal-backdrop dialog-layer" onClick={onClose}>
+    <div className={`modal-backdrop ${layerClassName}`} style={backdropStyle} onClick={onClose}>
       <div
         ref={boxRef}
         className={`modal-box${className ? ` ${className}` : ""}`}
         role="dialog"
         aria-modal="true"
         aria-labelledby={titleId}
+        style={boxStyle}
         tabIndex={-1}
         onKeyDown={onKeyDown}
         onClick={(e) => e.stopPropagation()}
       >
         <div className="branch-bar">
-          <h2 id={titleId} style={{ fontSize: 17, fontWeight: 600 }}>
-            {title}
-          </h2>
+          {subtitle ? (
+            <div>
+              <h2 id={titleId} style={{ fontSize: 17, fontWeight: 600 }}>
+                {title}
+              </h2>
+              <p className="row-sub tabular">{subtitle}</p>
+            </div>
+          ) : (
+            <h2 id={titleId} style={{ fontSize: 17, fontWeight: 600 }}>
+              {title}
+            </h2>
+          )}
           <button type="button" className="btn btn-ghost btn-sm" onClick={onClose}>
             Close
           </button>

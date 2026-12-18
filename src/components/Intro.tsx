@@ -7,16 +7,19 @@ const KEY = "tohlda-gym:intro-seen";
 
 const noop = () => () => {};
 
+// Plays once per sign-in: GymApp's sign-out clears both flags. sessionStorage is a second guard so a
+// reload in the same browser session never replays it.
 // Inline script: runs while the HTML is parsed, before first paint, so repeat visits never see the stage
 // and first visits never see the app underneath. React leaves the added class alone on hydrate.
-const DECIDE = `(function(){var s=document.currentScript&&document.currentScript.parentNode;if(!s)return;s.setAttribute('data-decided','');try{if(localStorage.getItem('${KEY}'))return;localStorage.setItem('${KEY}','1');if(matchMedia('(prefers-reduced-motion: reduce)').matches)return;s.classList.add('is-playing');}catch(e){}})();`;
+const DECIDE = `(function(){var s=document.currentScript&&document.currentScript.parentNode;if(!s)return;s.setAttribute('data-decided','');try{if(localStorage.getItem('${KEY}')||sessionStorage.getItem('${KEY}'))return;localStorage.setItem('${KEY}','1');sessionStorage.setItem('${KEY}','1');if(matchMedia('(prefers-reduced-motion: reduce)').matches)return;s.classList.add('is-playing');}catch(e){}})();`;
 
 function decide(stage: HTMLElement) {
   if (stage.hasAttribute("data-decided")) return;
   stage.setAttribute("data-decided", "");
   try {
-    if (localStorage.getItem(KEY)) return;
+    if (localStorage.getItem(KEY) || sessionStorage.getItem(KEY)) return;
     localStorage.setItem(KEY, "1");
+    sessionStorage.setItem(KEY, "1");
     if (matchMedia("(prefers-reduced-motion: reduce)").matches) return;
     stage.classList.add("is-playing");
   } catch {}
