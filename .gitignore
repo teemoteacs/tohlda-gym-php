@@ -1,4 +1,10 @@
+node_modules/
+.next/
+out/
+.vercel/
 .env
+.env.local
+.env*.local
 /storage/*.sqlite
 /storage/*.sqlite-*
 /storage/*.log

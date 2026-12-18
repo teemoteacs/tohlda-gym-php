@@ -1,0 +1,129 @@
+import fs from "node:fs";
+import path from "node:path";
+import {
+  hashPassword,
+  resolveAllowedBranchId,
+  signSessionToken,
+  verifyPassword,
+  verifySessionToken,
+} from "../src/lib/auth.ts";
+import { getDb } from "../src/lib/db.ts";
+import { GymRepository } from "../src/lib/repository.ts";
+
+let passed = 0;
+const failed: string[] = [];
+
+function check(condition: boolean, label: string): void {
+  if (condition) {
+    passed++;
+    console.log(`[PASS] ${label}`);
+  } else {
+    failed.push(label);
+    console.error(`[FAIL] ${label}`);
+  }
+}
+
+async function main() {
+  const hash = hashPassword("secret-pass");
+  check(verifyPassword("secret-pass", hash), "scrypt password hash verifies valid password");
+  check(!verifyPassword("wrong-pass", hash), "scrypt password hash rejects invalid password");
+
+  const db = await getDb(":memory:");
+  const repo = new GymRepository(db);
+
+  const admin = await repo.authenticate("admin@tohlda.ph", "tohlda-admin");
+  const staff1 = await repo.authenticate("branch1@tohlda.ph", "tohlda-staff1");
+  const staff2 = await repo.authenticate("branch2@tohlda.ph", "tohlda-staff2");
+  const badLogin = await repo.authenticate("admin@tohlda.ph", "bad-password");
+
+  check(admin !== null && admin.role === "admin" && admin.branchId === null, "Admin authenticates with all-branch scope");
+  check(staff1 !== null && staff1.role === "staff" && staff1.branchId === 1, "Branch 1 staff authenticates locked to Branch 1");
+  check(staff2 !== null && staff2.role === "staff" && staff2.branchId === 2, "Branch 2 staff authenticates locked to Branch 2");
+  check(badLogin === null, "Invalid password rejected");
+
+  const token = signSessionToken(staff1!);
+  const verified = verifySessionToken(token);
+  check(verified !== null && verified.email === "branch1@tohlda.ph", "HMAC session token signs and verifies");
+  check(verifySessionToken(token + "tamper") === null, "Tampered session token rejected");
+
+  check(resolveAllowedBranchId(staff1!, "all") === 1, "RBAC prevents staff from escalating to all branches");
+  check(resolveAllowedBranchId(staff1!, "2") === 1, "RBAC prevents Branch 1 staff from reading Branch 2");
+  check(resolveAllowedBranchId(admin!, "all") === null, "Admin can view combined branches");
+  check(resolveAllowedBranchId(admin!, "2") === 2, "Admin can filter to Branch 2");
+
+  const combined = await repo.getDashboard(null);
+  const b1 = await repo.getDashboard(1);
+  const b2 = await repo.getDashboard(2);
+
+  check(combined.counts.total === 10, "Combined Admin view sees all 10 seeded members across both branches");
+  check(b1.counts.total === 6 && b2.counts.total === 4, "Branch 1 (6) and Branch 2 (4) partition members accurately");
+  check(combined.branchBreakdown.length === 2, "Admin combined view computes 2-branch breakdown");
+  check(combined.counts.expiring7d >= 1 && combined.counts.expiring3d >= 1 && combined.counts.expiresToday >= 1, "Flags 7-day, 3-day, and expires-today members");
+  check(combined.counts.expiredUnrenewed === 2, "Flags expired unrenewed members");
+  check(combined.counts.inactive30d === 2, "Auto-detects 30+ day inactive members");
+
+  let crossBranchBlocked = false;
+  try {
+    await repo.recordCheckin({ query: "TG-2001", allowedBranchId: 1, recordedBy: staff1!.id });
+  } catch {
+    crossBranchBlocked = true;
+  }
+  check(crossBranchBlocked, "Branch 1 staff cannot check in a Branch 2 member");
+
+  const ci1 = await repo.recordCheckin({ query: "TG-1004", allowedBranchId: 1, recordedBy: staff1!.id });
+  check(!ci1.duplicate && !ci1.member.isInactive30Days, "Check-in clears 30-day inactive status");
+  const ci2 = await repo.recordCheckin({ query: "TG-1004", allowedBranchId: 1, recordedBy: staff1!.id });
+  check(ci2.duplicate, "Duplicate check-in within 10 minutes blocked");
+
+  const created = await repo.registerMember({
+    branchId: 2,
+    fullName: "Elena Cruz",
+    phone: "09170001122",
+    email: "elena@example.ph",
+    planType: "monthly",
+    startsOn: "2026-12-18",
+    notes: "Test member",
+    recordedBy: staff2!.id,
+  });
+  check(created.branchId === 2 && created.memberCode.startsWith("TG-2"), "New member registered in Branch 2");
+
+  const renewed = await repo.renewMember({
+    memberId: created.id,
+    allowedBranchId: 2,
+    planType: "annual",
+    recordedBy: staff2!.id,
+  });
+  check(renewed.member.isReturning && renewed.member.planType === "annual", "Renewal extends cycle and marks member returning");
+
+  const run1 = await repo.runAutomatedReminders(null);
+  const run2 = await repo.runAutomatedReminders(null);
+  check(run1.dispatched >= 4, `Initial automated reminder run dispatched ${run1.dispatched} emails`);
+  check(run2.dispatched === 0 && run2.skippedAlreadySent === run1.dispatched, "Second reminder run is idempotent with 0 duplicates");
+
+  const csv = await repo.exportMembersCsv(null);
+  check(csv.startsWith("\uFEFFMember Code,Full Name,Branch"), "CSV export includes UTF-8 BOM for Excel and Google Sheets");
+
+  const backup = await repo.exportFullBackupJson();
+  check(typeof backup.exportedAt === "string" && (backup.counts as { branches: number }).branches === 2, "Full JSON backup exports both branches and tables");
+
+  const cssFiles = [
+    path.join(process.cwd(), "public", "assets", "app.css"),
+    ...fs
+      .readdirSync(path.join(process.cwd(), "public", "assets", "css"))
+      .filter((f) => f.endsWith(".css"))
+      .map((f) => path.join(process.cwd(), "public", "assets", "css", f)),
+  ];
+  const cssText = cssFiles.map((f) => fs.readFileSync(f, "utf8")).join("\n");
+  check(!cssText.includes("transition: all"), "CSS avoids transition: all");
+  check(!cssText.includes("scale(0)"), "CSS avoids scale(0) entry animations");
+  check(cssText.includes("tabular-nums"), "CSS applies tabular-nums to counters");
+  check(cssText.includes("@media (hover: hover) and (pointer: fine)"), "CSS gates hover states for touch devices");
+
+  console.log(`\nVerification summary: ${passed} passed, ${failed.length} failed.`);
+  if (failed.length > 0) process.exit(1);
+}
+
+main().catch((err) => {
+  console.error(err);
+  process.exit(1);
+});
