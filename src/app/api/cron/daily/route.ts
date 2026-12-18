@@ -22,7 +22,8 @@ export async function GET(request: Request) {
   try {
     const repo = new GymRepository(await getDb());
     const summary = await repo.runAutomatedReminders(null);
-    return NextResponse.json({ ok: true, summary });
+    const purgedSignups = await repo.purgeStaleSignups();
+    return NextResponse.json({ ok: true, summary, purgedSignups });
   } catch (err) {
     return apiFailure(err, "The daily reminder run failed.");
   }

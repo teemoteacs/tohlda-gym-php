@@ -96,6 +96,39 @@ function isRealDate(value: string): boolean {
   return !Number.isNaN(parsed.getTime()) && parsed.toISOString().slice(0, 10) === value;
 }
 
+export type SignupStatus = "new" | "reviewing" | "approved" | "declined";
+
+export interface SignupRequest {
+  id: number;
+  branchId: number;
+  branchName: string;
+  fullName: string;
+  phone: string;
+  email: string;
+  planInterest: PlanType;
+  note: string;
+  status: SignupStatus;
+  hasPhoto: boolean;
+  createdAt: string;
+  handledAt: string;
+  handledByName: string | null;
+  memberId: number | null;
+  declineReason: string;
+}
+
+export const SIGNUP_PHOTO_MAX_BYTES = 180_000;
+export const SIGNUP_RETENTION_DAYS = 30;
+
+export function parseSignupPhoto(dataUrl: string): string {
+  const match = /^data:image\/jpeg;base64,([A-Za-z0-9+/=]+)$/.exec(dataUrl);
+  if (!match) throw new UserError("Take a photo with the camera to continue.");
+  const bytes = Buffer.from(match[1], "base64");
+  if (bytes.length < 2_000) throw new UserError("That photo looks empty. Try again.");
+  if (bytes.length > SIGNUP_PHOTO_MAX_BYTES) throw new UserError("That photo is too large. Try again.");
+  if (bytes[0] !== 0xff || bytes[1] !== 0xd8 || bytes[2] !== 0xff) throw new UserError("That photo is not a valid image.");
+  return dataUrl;
+}
+
 export class GymRepository {
   private readonly db: DbAdapter;
 
@@ -392,6 +425,229 @@ export class GymRepository {
       return null;
     }
     return verifyPassword(pin, candidate.pin_hash) ? { id: Number(candidate.id) } : null;
+  }
+
+  async createSignupRequest(input: {
+    branchId: number;
+    fullName: string;
+    phone: string;
+    email: string;
+    planInterest: string;
+    note: string;
+    photo: string;
+    consent: boolean;
+    now?: Date;
+  }): Promise<number> {
+    if (!input.consent) throw new UserError("Please agree to the photo notice to continue.");
+    const fullName = input.fullName.trim().replace(/\s+/g, " ");
+    if (fullName.length < 2) throw new UserError("Enter your full name.");
+    if (fullName.length > 180) throw new UserError("That name is too long.");
+    const contact = cleanContact(input);
+    if (!contact.phone && !contact.email) throw new UserError("Enter a phone number or an email so the front desk can reach you.");
+    const photo = parseSignupPhoto(input.photo);
+    await this.requireBranch(input.branchId);
+    const { dateTimeStr } = manilaTodayParts(input.now ?? new Date());
+    const rows = await this.db.query<{ id: number }>(
+      `INSERT INTO signup_requests (branch_id, full_name, phone, email, plan_interest, note, photo, consent_at, status, created_at)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'new', $8) RETURNING id`,
+      [
+        input.branchId,
+        fullName,
+        contact.phone,
+        contact.email,
+        input.planInterest === "annual" ? "annual" : "monthly",
+        input.note.trim().slice(0, 300),
+        photo,
+        dateTimeStr,
+      ]
+    );
+    return Number(rows[0].id);
+  }
+
+  async listSignupRequests(branchId: number | null, includeClosed: boolean): Promise<SignupRequest[]> {
+    const params: number[] = [];
+    const clauses: string[] = [];
+    if (branchId !== null) {
+      params.push(branchId);
+      clauses.push(`s.branch_id = $${params.length}`);
+    }
+    if (!includeClosed) clauses.push("s.status IN ('new', 'reviewing')");
+    const where = clauses.length ? `WHERE ${clauses.join(" AND ")}` : "";
+    const rows = await this.db.query<{
+      id: number;
+      branch_id: number;
+      branch_name: string;
+      full_name: string;
+      phone: string;
+      email: string;
+      plan_interest: string;
+      note: string;
+      status: string;
+      photo: string;
+      created_at: string;
+      handled_at: string;
+      handled_by_name: string | null;
+      member_id: number | null;
+      decline_reason: string;
+    }>(
+      `SELECT s.id, s.branch_id, b.name AS branch_name, s.full_name, s.phone, s.email, s.plan_interest, s.note,
+              s.status, s.created_at, s.handled_at, u.full_name AS handled_by_name, s.member_id, s.decline_reason,
+              CASE WHEN s.photo <> '' THEN 'y' ELSE '' END AS photo
+       FROM signup_requests s
+       INNER JOIN branches b ON b.id = s.branch_id
+       LEFT JOIN users u ON u.id = s.handled_by
+       ${where}
+       ORDER BY CASE WHEN s.status IN ('new', 'reviewing') THEN 0 ELSE 1 END, s.created_at ASC, s.id ASC
+       LIMIT 200`,
+      params
+    );
+    return rows.map((r) => ({
+      id: Number(r.id),
+      branchId: Number(r.branch_id),
+      branchName: r.branch_name,
+      fullName: r.full_name,
+      phone: r.phone,
+      email: r.email,
+      planInterest: r.plan_interest === "annual" ? "annual" : "monthly",
+      note: r.note,
+      status: r.status as SignupStatus,
+      hasPhoto: r.photo === "y",
+      createdAt: r.created_at,
+      handledAt: r.handled_at,
+      handledByName: r.handled_by_name,
+      memberId: r.member_id === null ? null : Number(r.member_id),
+      declineReason: r.decline_reason,
+    }));
+  }
+
+  async countOpenSignups(branchId: number | null): Promise<number> {
+    const rows = await this.db.query<{ count: number | string }>(
+      branchId === null
+        ? "SELECT COUNT(*) AS count FROM signup_requests WHERE status IN ('new', 'reviewing')"
+        : "SELECT COUNT(*) AS count FROM signup_requests WHERE status IN ('new', 'reviewing') AND branch_id = $1",
+      branchId === null ? [] : [branchId]
+    );
+    return Number(rows[0]?.count ?? 0);
+  }
+
+  private async loadSignup(id: number, allowedBranchId: number | null) {
+    const rows = await this.db.query<{
+      id: number;
+      branch_id: number;
+      full_name: string;
+      phone: string;
+      email: string;
+      plan_interest: string;
+      note: string;
+      status: string;
+      photo: string;
+    }>(
+      "SELECT id, branch_id, full_name, phone, email, plan_interest, note, status, photo FROM signup_requests WHERE id = $1",
+      [id]
+    );
+    const row = rows[0];
+    if (!row || (allowedBranchId !== null && Number(row.branch_id) !== allowedBranchId)) {
+      throw new UserError("Sign-up request not found.", 404);
+    }
+    return row;
+  }
+
+  async getSignupPhoto(id: number, allowedBranchId: number | null): Promise<Buffer | null> {
+    const row = await this.loadSignup(id, allowedBranchId);
+    const match = /^data:image\/jpeg;base64,(.+)$/.exec(row.photo);
+    return match ? Buffer.from(match[1], "base64") : null;
+  }
+
+  async getMemberPhoto(memberId: number, allowedBranchId: number | null): Promise<Buffer | null> {
+    const rows = await this.db.query<{ branch_id: number; photo: string }>(
+      "SELECT branch_id, photo FROM members WHERE id = $1",
+      [memberId]
+    );
+    const row = rows[0];
+    if (!row || (allowedBranchId !== null && Number(row.branch_id) !== allowedBranchId)) return null;
+    const match = /^data:image\/jpeg;base64,(.+)$/.exec(row.photo);
+    return match ? Buffer.from(match[1], "base64") : null;
+  }
+
+  async startSignupReview(id: number, allowedBranchId: number | null, staffId: number): Promise<void> {
+    const row = await this.loadSignup(id, allowedBranchId);
+    if (row.status !== "new") return;
+    const { dateTimeStr } = manilaTodayParts();
+    await this.db.execute(
+      "UPDATE signup_requests SET status = 'reviewing', handled_by = $1, handled_at = $2 WHERE id = $3 AND status = 'new'",
+      [staffId, dateTimeStr, id]
+    );
+  }
+
+  async approveSignup(input: {
+    id: number;
+    allowedBranchId: number | null;
+    planType: PlanType;
+    startsOn: string;
+    staffId: number;
+  }): Promise<{ member: MemberSnapshot; pin: string }> {
+    const row = await this.loadSignup(input.id, input.allowedBranchId);
+    if (row.status === "approved" || row.status === "declined") {
+      throw new UserError("That request has already been closed.", 409);
+    }
+    const { dateTimeStr } = manilaTodayParts();
+    const claimed = await this.db.query<{ id: number }>(
+      "UPDATE signup_requests SET status = 'approved', handled_by = $1, handled_at = $2 WHERE id = $3 AND status IN ('new', 'reviewing') RETURNING id",
+      [input.staffId, dateTimeStr, input.id]
+    );
+    if (claimed.length === 0) throw new UserError("That request has already been closed.", 409);
+    try {
+      const member = await this.registerMember({
+        branchId: Number(row.branch_id),
+        fullName: row.full_name,
+        phone: row.phone,
+        email: row.email,
+        planType: input.planType,
+        startsOn: input.startsOn,
+        notes: row.note,
+        recordedBy: input.staffId,
+      });
+      await this.db.execute("UPDATE members SET photo = $1 WHERE id = $2", [row.photo, member.id]);
+      await this.db.execute("UPDATE signup_requests SET member_id = $1, photo = '' WHERE id = $2", [member.id, input.id]);
+      const pin = await this.issueMemberPin(member.id, null);
+      return { member, pin };
+    } catch (err) {
+      await this.db.execute(
+        "UPDATE signup_requests SET status = 'reviewing' WHERE id = $1 AND member_id IS NULL",
+        [input.id]
+      );
+      throw err;
+    }
+  }
+
+  async declineSignup(id: number, allowedBranchId: number | null, staffId: number, reason: string): Promise<void> {
+    const row = await this.loadSignup(id, allowedBranchId);
+    if (row.status === "approved" || row.status === "declined") {
+      throw new UserError("That request has already been closed.", 409);
+    }
+    const { dateTimeStr } = manilaTodayParts();
+    await this.db.execute(
+      `UPDATE signup_requests
+       SET status = 'declined', handled_by = $1, handled_at = $2, decline_reason = $3, photo = ''
+       WHERE id = $4`,
+      [staffId, dateTimeStr, reason.trim().slice(0, 300), id]
+    );
+  }
+
+  async purgeStaleSignups(now: Date = new Date()): Promise<number> {
+    const { dateStr } = manilaTodayParts(now);
+    const cutoff = `${addDays(dateStr, -SIGNUP_RETENTION_DAYS)} 00:00:00`;
+    const stale = await this.db.query<{ id: number }>(
+      "SELECT id FROM signup_requests WHERE created_at < $1 AND (status IN ('new', 'reviewing') OR photo <> '')",
+      [cutoff]
+    );
+    for (const row of stale) {
+      await this.db.execute(
+        "UPDATE signup_requests SET photo = '', status = CASE WHEN status IN ('new', 'reviewing') THEN 'declined' ELSE status END, decline_reason = CASE WHEN status IN ('new', 'reviewing') THEN 'Expired without review' ELSE decline_reason END WHERE id = $1",
+        [row.id]
+      );
+    }
+    return stale.length;
   }
 
   async requireBranch(branchId: number): Promise<void> {

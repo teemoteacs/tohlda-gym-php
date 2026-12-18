@@ -47,8 +47,29 @@ CREATE TABLE IF NOT EXISTS members (
   joined_on VARCHAR(10) NOT NULL,
   notes VARCHAR(500) NOT NULL DEFAULT '',
   pin_hash TEXT NOT NULL DEFAULT '',
+  photo TEXT NOT NULL DEFAULT '',
   created_at VARCHAR(32) NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS signup_requests (
+  id SERIAL PRIMARY KEY,
+  branch_id INTEGER NOT NULL REFERENCES branches(id) ON DELETE CASCADE,
+  full_name VARCHAR(180) NOT NULL,
+  phone VARCHAR(40) NOT NULL DEFAULT '',
+  email VARCHAR(190) NOT NULL DEFAULT '',
+  plan_interest VARCHAR(16) NOT NULL DEFAULT 'monthly',
+  note VARCHAR(300) NOT NULL DEFAULT '',
+  photo TEXT NOT NULL DEFAULT '',
+  consent_at VARCHAR(32) NOT NULL,
+  status VARCHAR(16) NOT NULL DEFAULT 'new' CHECK (status IN ('new', 'reviewing', 'approved', 'declined')),
+  handled_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+  handled_at VARCHAR(32) NOT NULL DEFAULT '',
+  member_id INTEGER REFERENCES members(id) ON DELETE SET NULL,
+  decline_reason VARCHAR(300) NOT NULL DEFAULT '',
+  created_at VARCHAR(32) NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_signups_branch_status ON signup_requests(branch_id, status, created_at DESC);
 
 CREATE TABLE IF NOT EXISTS app_settings (
   setting_key VARCHAR(64) PRIMARY KEY,
@@ -226,6 +247,12 @@ async function initializeSchemaAndSeed(adapter: DbAdapter, demo: boolean): Promi
     await adapter.query("SELECT pin_hash FROM members LIMIT 1");
   } catch {
     await adapter.execute("ALTER TABLE members ADD COLUMN pin_hash TEXT NOT NULL DEFAULT ''");
+  }
+
+  try {
+    await adapter.query("SELECT photo FROM members LIMIT 1");
+  } catch {
+    await adapter.execute("ALTER TABLE members ADD COLUMN photo TEXT NOT NULL DEFAULT ''");
   }
 
   const { dateStr, dateTimeStr } = manilaTodayParts();

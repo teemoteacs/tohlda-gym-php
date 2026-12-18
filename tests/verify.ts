@@ -182,6 +182,43 @@ async function main() {
   Object.assign(process.env, { NODE_ENV: prevEnv.env ?? "test" });
   if (prevEnv.secret) process.env.SESSION_SECRET = prevEnv.secret;
 
+  const photoBytes = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.alloc(4000, 7)]);
+  const photo = `data:image/jpeg;base64,${photoBytes.toString("base64")}`;
+  const signupBase = { branchId: 1, fullName: "Rafael Dizon", phone: "09175550001", email: "", planInterest: "monthly", note: "", photo, consent: true };
+
+  check(await rejects(() => repo.createSignupRequest({ ...signupBase, consent: false })), "A sign-up needs the photo notice to be accepted");
+  check(await rejects(() => repo.createSignupRequest({ ...signupBase, photo: "" })), "A sign-up needs a photo");
+  check(await rejects(() => repo.createSignupRequest({ ...signupBase, photo: "data:image/jpeg;base64," + Buffer.alloc(4000, 1).toString("base64") })), "A photo that is not a JPEG is rejected");
+  check(await rejects(() => repo.createSignupRequest({ ...signupBase, phone: "", email: "" })), "A sign-up needs a phone or an email");
+  check(await rejects(() => repo.createSignupRequest({ ...signupBase, branchId: 55 })), "A sign-up for a missing branch is rejected");
+
+  const t1 = await repo.createSignupRequest(signupBase);
+  const t2 = await repo.createSignupRequest({ ...signupBase, fullName: "Tessa Uy", phone: "09175550002" });
+  const t3 = await repo.createSignupRequest({ ...signupBase, branchId: 2, fullName: "Nico Lim", phone: "09175550003" });
+  check((await repo.listSignupRequests(1, false)).length === 2, "Branch 1 staff see only Branch 1 tickets");
+  check((await repo.listSignupRequests(null, false)).length === 3 && (await repo.countOpenSignups(null)) === 3, "Admin sees tickets from every branch");
+  check((await repo.getSignupPhoto(t1, 1)) !== null, "A ticket's photo can be read by its own branch");
+  check(await rejects(() => repo.getSignupPhoto(t3, 1)), "Staff cannot read another branch's ticket photo");
+  check(await rejects(() => repo.approveSignup({ id: t3, allowedBranchId: 1, planType: "monthly", startsOn: "", staffId: staff1!.id })), "Staff cannot approve another branch's ticket");
+
+  await repo.startSignupReview(t1, 1, staff1!.id);
+  check((await repo.listSignupRequests(1, false)).find((r) => r.id === t1)?.status === "reviewing", "A ticket moves to reviewing");
+  const approved = await repo.approveSignup({ id: t1, allowedBranchId: 1, planType: "annual", startsOn: "", staffId: staff1!.id });
+  check(approved.member.fullName === "Rafael Dizon" && approved.member.planType === "annual" && /^\d{6}$/.test(approved.pin), "Approving a ticket registers the member and issues a PIN");
+  check((await repo.getMemberPhoto(approved.member.id, 1)) !== null && (await repo.getSignupPhoto(t1, 1)) === null, "The photo moves from the ticket to the member");
+  check(await rejects(() => repo.approveSignup({ id: t1, allowedBranchId: 1, planType: "annual", startsOn: "", staffId: staff1!.id })), "A closed ticket cannot be approved twice");
+  check((await repo.kioskCheckin(approved.member.memberCode, approved.pin, 1))?.firstName === "Rafael", "An approved member can check in at the kiosk straight away");
+
+  await repo.declineSignup(t2, 1, staff1!.id, "Duplicate of an existing member");
+  check((await repo.getSignupPhoto(t2, 1)) === null && (await repo.listSignupRequests(1, true)).find((r) => r.id === t2)?.status === "declined", "Declining a ticket deletes its photo");
+
+  const dupe = await repo.createSignupRequest({ ...signupBase, fullName: "Phone Clash", phone: "0917 000 1122" });
+  check(await rejects(() => repo.approveSignup({ id: dupe, allowedBranchId: 1, planType: "monthly", startsOn: "", staffId: staff1!.id })), "Approval fails when the phone number belongs to another member");
+  check((await repo.listSignupRequests(1, false)).find((r) => r.id === dupe)?.status === "reviewing", "A failed approval leaves the ticket open for the front desk");
+
+  const old = new Date(Date.now() + 40 * 86_400_000);
+  check((await repo.purgeStaleSignups(old)) >= 1 && (await repo.listSignupRequests(null, false)).length === 0, "Tickets older than 30 days are closed and their photos erased");
+
   const cssFiles = [
     path.join(process.cwd(), "public", "assets", "app.css"),
     ...fs
