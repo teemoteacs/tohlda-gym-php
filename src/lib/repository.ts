@@ -30,6 +30,7 @@ export interface BranchSummary {
   expiringSoon: number;
   expired: number;
   inactive30d: number;
+  needAttention: number;
   todayCheckins: number;
 }
 
@@ -1199,6 +1200,7 @@ export class GymRepository {
           ).length,
           expired: members.filter((m) => m.state === "expired").length,
           inactive30d: members.filter((m) => m.isInactive30Days).length,
+          needAttention: members.filter((m) => m.state !== "active" || m.isInactive30Days).length,
           todayCheckins: todayByBranch.get(b.id) ?? 0,
         };
       });

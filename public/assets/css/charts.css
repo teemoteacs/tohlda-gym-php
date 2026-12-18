@@ -48,14 +48,9 @@
   box-shadow: none;
 }
 
-.chart-col.is-peak .chart-bar,
-.chart-daily .chart-col.is-now .chart-bar {
+.chart-col.is-now .chart-bar {
   background: var(--accent);
   box-shadow: none;
-}
-
-.chart-col.is-now .chart-track {
-  border-bottom: 2px solid var(--text);
 }
 
 .chart-value,
@@ -68,11 +63,11 @@
   font-variant-numeric: tabular-nums;
 }
 
-.chart-value {
+.chart-col.is-peak .chart-value {
   color: var(--text-muted);
 }
 
-.chart-col.is-peak .chart-value,
+.chart-col.is-now .chart-value,
 .chart-col.is-now .chart-label {
   color: var(--text);
   font-weight: 600;
@@ -114,7 +109,7 @@
     gap: 2px;
   }
 
-  .chart-hourly .chart-col:not(.is-peak) .chart-value {
+  .chart-hourly .chart-col:not(.is-peak):not(.is-now) .chart-value {
     visibility: hidden;
   }
 
@@ -130,4 +125,8 @@
   .chart-hourly .chart-track {
     height: 140px;
   }
+}
+
+.chart-col.is-now .chart-bar.is-zero {
+  background: var(--accent);
 }

@@ -1,113 +1,9 @@
-.ov-top {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: 16px;
-  margin-bottom: 16px;
-}
-
-@media (min-width: 1024px) {
-  .ov-top {
-    grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
-    align-items: start;
-  }
-}
-
-.ov-action {
-  display: flex;
-  flex-direction: column;
-  gap: 32px;
-}
-
-.ov-group-head {
-  display: flex;
-  align-items: baseline;
-  gap: 8px;
-  margin-bottom: 8px;
-}
-
-.ov-group-head .section-title {
-  margin: 0;
-}
-
-.ov-count {
-  color: var(--text-subtle);
-  font-size: 15px;
-  font-weight: 600;
-  font-variant-numeric: tabular-nums;
-}
-
-.ov-more {
-  margin-left: auto;
-  color: var(--text-muted);
-  font-size: 14px;
-  text-underline-offset: 4px;
-}
-
-.ov-action .member-sub {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 4px 12px;
-  margin-top: 4px;
-}
-
-.ov-code {
-  color: var(--text-subtle);
-  font-variant-numeric: tabular-nums;
-}
-
-.ov-inline {
-  margin: 0;
-}
-
-.ov-action .member-name a,
-.ov-arrival-name {
-  color: inherit;
-  text-decoration: none;
-}
-
-.ov-arrival-list {
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
-.ov-arrival {
-  display: grid;
-  grid-template-columns: 72px minmax(0, 1fr) auto;
-  align-items: baseline;
-  gap: 12px;
-  padding: 12px 0;
-  border-top: 1px solid var(--line);
-}
-
-.ov-time {
-  color: var(--text-muted);
-  font-size: 14px;
-  font-variant-numeric: tabular-nums;
-}
-
-.ov-arrival-name {
-  min-width: 0;
-  overflow: hidden;
-  font-weight: 600;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.ov-arrival .ov-code {
-  font-size: 13px;
-}
-
-.ov-numbers {
-  display: grid;
-  gap: 16px;
-  margin-bottom: 16px;
-}
+/* Front desk overview: quiet numbers, one list that needs a human, neutral charts. */
 
 .ov-strip {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
+  margin-bottom: 16px;
   border: 1px solid var(--line);
   border-radius: var(--radius-md);
   background: var(--surface-grad);
@@ -129,9 +25,6 @@
   border-left: 1px solid var(--line);
   border-top: 1px solid var(--line);
   margin: 0 0 -1px -1px;
-  color: inherit;
-  text-decoration: none;
-  transition: background-color 150ms var(--ease-out);
 }
 
 .ov-stat-label {
@@ -144,46 +37,185 @@
 }
 
 .ov-stat-value {
-  font-size: 24px;
+  font-size: 32px;
   font-weight: 700;
-  letter-spacing: -0.02em;
-  line-height: 1.2;
+  letter-spacing: -0.03em;
+  line-height: 1.1;
   font-variant-numeric: tabular-nums;
 }
 
 .ov-stat-sub {
+  margin: 0;
   color: var(--text-subtle);
   font-size: 13px;
   font-variant-numeric: tabular-nums;
 }
 
 .ov-dot {
-  width: 8px;
-  height: 8px;
+  width: 6px;
+  height: 6px;
   border-radius: var(--radius-pill);
   flex-shrink: 0;
 }
 
-.ov-dot-warn { background: var(--warn); }
-.ov-dot-urgent { background: var(--urgent); }
-.ov-dot-danger { background: var(--danger); }
+.ov-dot-watch { background: var(--warn); }
+.ov-dot-act { background: var(--danger); }
 
-a.ov-stat:focus-visible {
+.ov-title {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.ov-attention {
+  margin-bottom: 16px;
+}
+
+.ov-group-head {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.ov-attention .ov-title {
+  font-size: 18px;
+}
+
+.ov-count {
+  color: var(--text-subtle);
+  font-size: 15px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.ov-more {
+  margin-left: auto;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--text-muted);
+  font: inherit;
+  font-size: 14px;
+  cursor: pointer;
+  text-decoration: underline;
+  text-decoration-color: var(--line-strong);
+  text-underline-offset: 4px;
+  transition: color 150ms var(--ease-out);
+}
+
+.ov-empty {
+  margin: 8px 0 0;
+  color: var(--text-muted);
+}
+
+.ov-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.ov-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: 16px;
+  min-height: 52px;
+  padding: 8px 0;
+  border-top: 1px solid var(--line);
+}
+
+.ov-who {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  min-width: 0;
+}
+
+.ov-name {
+  min-width: 0;
+  overflow: hidden;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--text);
+  font: inherit;
+  font-weight: 600;
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.ov-code {
+  flex-shrink: 0;
+  color: var(--text-subtle);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+@media (max-width: 560px) {
+  .ov-row {
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 4px 12px;
+  }
+
+  .ov-who {
+    flex-direction: column;
+    gap: 2px;
+  }
+
+  .ov-row .status-mark {
+    grid-row: 2;
+  }
+
+  .ov-row .btn {
+    grid-row: 1 / span 2;
+    grid-column: 2;
+  }
+}
+
+.ov-branches {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
+  margin-bottom: 16px;
+}
+
+@media (min-width: 768px) {
+  .ov-branches {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+.ov-branch {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+}
+
+.ov-open {
+  margin: 8px 0 0;
+}
+
+.ov-name:focus-visible,
+.ov-more:focus-visible {
   outline: 2px solid var(--accent);
-  outline-offset: -2px;
+  outline-offset: 2px;
+  border-radius: 2px;
 }
 
 @media (hover: hover) and (pointer: fine) {
-  a.ov-stat:hover {
-    background-color: var(--hover);
-  }
-
-  .ov-action .member-name a:hover,
-  .ov-arrival-name:hover,
-  .ov-more:hover {
-    color: var(--text);
+  .ov-name:hover {
     text-decoration: underline;
     text-underline-offset: 4px;
+  }
+
+  .ov-more:hover {
+    color: var(--text);
+    text-decoration-color: currentColor;
   }
 }
 
@@ -195,6 +227,14 @@ a.ov-stat:focus-visible {
 
 @media (min-width: 1024px) {
   .ov-charts {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
   }
+}
+
+.ov-chart-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 16px;
 }

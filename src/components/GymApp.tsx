@@ -22,9 +22,14 @@ import {
 } from "@/lib/domain";
 import type { DashboardPayload, SignupRequest } from "@/lib/repository";
 import { TohldaLogo } from "./Logo";
+import { IconAttendance, IconDesk, IconMembers, IconReminders, IconSearch, IconSignups, IconStaff } from "./Icons";
+import { SearchPalette } from "./SearchPalette";
+import { SettingsMenu } from "./SettingsMenu";
+import { StatusMark } from "./StatusMark";
+import { MemberMark, OverflowMenu, lastVisitLabel, memberMark, memberStateSentence, needsRenewal, shortDay } from "./MemberBits";
 
 type TabKey = "overview" | "members" | "signups" | "attendance" | "reminders" | "staff";
-type MemberFilter = "all" | "active" | "expiring" | "expired" | "inactive" | "returning";
+type MemberFilter = "all" | "attention" | "active" | "expiring" | "expired" | "inactive" | "returning";
 
 interface NoticeState {
   type: "success" | "info" | "error";
@@ -111,6 +116,7 @@ export function GymApp({
   const [pinConfirm, setPinConfirm] = useState(false);
   const [pinBusy, setPinBusy] = useState(false);
   const [showAccount, setShowAccount] = useState(false);
+  const [showSearch, setShowSearch] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
   const [resetTarget, setResetTarget] = useState<StaffAccount | null>(null);
 
@@ -188,6 +194,17 @@ export function GymApp({
         e.preventDefault();
         checkinRef.current?.focus();
         checkinRef.current?.select();
+      }
+    }
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+
+  useEffect(() => {
+    function onKey(e: KeyboardEvent) {
+      if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        setShowSearch((v) => !v);
       }
     }
     window.addEventListener("keydown", onKey);
@@ -518,7 +535,6 @@ export function GymApp({
   }
 
   async function handleDeleteMember(m: MemberSnapshot) {
-    if (!window.confirm(`Delete ${m.fullName} (${m.memberCode}) and their check-in history?`)) return;
     setBusy(true);
     try {
       const { res, data } = await api<{ error?: string }>(`/api/members/${m.id}`, { method: "DELETE" });
@@ -707,6 +723,8 @@ export function GymApp({
           ? m.state === "expiring_7d" || m.state === "expiring_3d" || m.state === "expires_today"
           : memberFilter === "expired"
           ? m.state === "expired"
+          : memberFilter === "attention"
+          ? m.state !== "active"
           : memberFilter === "inactive"
           ? m.isInactive30Days
           : memberFilter === "returning"
@@ -740,8 +758,29 @@ export function GymApp({
       ? "Reminders"
       : "Staff & Branches";
 
+  const isMac = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform);
+  const paletteTabs = [
+    { key: "overview", label: "Front desk" },
+    { key: "members", label: "Members" },
+    { key: "signups", label: "Sign-ups" },
+    { key: "attendance", label: "Attendance" },
+    { key: "reminders", label: "Reminders" },
+    ...(user.role === "admin" ? [{ key: "staff", label: "Staff and Branches" }] : []),
+  ];
+
   return (
     <div className="app">
+      {showSearch && (
+        <SearchPalette
+          Shell={Dialog}
+          members={dashboard.snapshots}
+          tabs={paletteTabs}
+          showBranch={branchId === null && user.role === "admin"}
+          onClose={() => setShowSearch(false)}
+          onOpenMember={(id) => void openDrawer(id)}
+          onGoTab={(key) => goTab(key as TabKey)}
+        />
+      )}
       <aside className="sidebar">
         <a
           className="brand"
@@ -754,12 +793,27 @@ export function GymApp({
           <TohldaLogo className="brand-logo" />
         </a>
 
+        <button
+          type="button"
+          className="nav-link side-search"
+          onClick={() => setShowSearch(true)}
+          aria-haspopup="dialog"
+          aria-keyshortcuts="Control+K Meta+K"
+        >
+          <IconSearch className="nav-icon" />
+          <span>Search</span>
+          <kbd className="side-kbd" aria-hidden="true" suppressHydrationWarning>
+            {isMac ? "⌘K" : "Ctrl K"}
+          </kbd>
+        </button>
+
         <nav className="nav" aria-label="Primary">
           <button
             type="button"
             className={`nav-link${tab === "overview" ? " is-active" : ""}`}
             onClick={() => goTab("overview")}
           >
+            <IconDesk className="nav-icon" />
             <span className="nav-long">Front desk</span>
             <span className="nav-short">Desk</span>
           </button>
@@ -768,8 +822,8 @@ export function GymApp({
             className={`nav-link${tab === "members" ? " is-active" : ""}`}
             onClick={() => goTab("members")}
           >
+            <IconMembers className="nav-icon" />
             <span>Members</span>
-            <span className="nav-count tabular">{dashboard.counts.total}</span>
           </button>
           <button
             type="button"
@@ -777,9 +831,11 @@ export function GymApp({
             onClick={() => goTab("signups")}
             aria-label={signupOpen > 0 ? `Sign-ups, ${signupOpen} waiting` : undefined}
           >
+            <IconSignups className="nav-icon" />
             <span>Sign-ups</span>
             {signupOpen > 0 && (
               <span className="nav-count tabular" aria-hidden="true">
+                <span className="nav-dot" />
                 {signupOpen}
               </span>
             )}
@@ -789,18 +845,18 @@ export function GymApp({
             className={`nav-link${tab === "attendance" ? " is-active" : ""}`}
             onClick={() => goTab("attendance")}
           >
+            <IconAttendance className="nav-icon" />
             <span className="nav-long">Attendance</span>
             <span className="nav-short">Visits</span>
-            <span className="nav-count tabular">{dashboard.attendance.todayTotal}</span>
           </button>
           <button
             type="button"
             className={`nav-link${tab === "reminders" ? " is-active" : ""}`}
             onClick={() => goTab("reminders")}
           >
+            <IconReminders className="nav-icon" />
             <span className="nav-long">Reminders</span>
             <span className="nav-short">Remind</span>
-            {attentionCount > 0 && <span className="nav-count tabular">{attentionCount}</span>}
           </button>
           {user.role === "admin" && (
             <button
@@ -808,6 +864,7 @@ export function GymApp({
               className={`nav-link${tab === "staff" ? " is-active" : ""}`}
               onClick={() => goTab("staff")}
             >
+              <IconStaff className="nav-icon" />
               <span className="nav-long">Staff &amp; Branches</span>
               <span className="nav-short">Staff</span>
             </button>
@@ -818,27 +875,35 @@ export function GymApp({
         </div>
 
         <div className="sidebar-footer">
-          <div className="session-meta">
-            <span className="session-name">{user.fullName}</span>
-            <span className="session-role">
-              {user.role === "admin" ? "Admin · All Branches" : `Front-Desk · ${user.branchName ?? "Branch"}`}
-            </span>
-          </div>
           <button
             type="button"
-            className="theme-toggle"
-            style={{ marginTop: 0 }}
+            className="profile"
             onClick={() => setShowAccount(true)}
             aria-haspopup="dialog"
+            aria-label={`${user.fullName}, account`}
           >
-            <span>Account</span>
+            <span className="profile-mark" aria-hidden="true">
+              {user.fullName
+                .replace(/\(.*?\)/g, "")
+                .split(/\s+/)
+                .filter(Boolean)
+                .slice(0, 2)
+                .map((w) => w[0]?.toUpperCase())
+                .join("")}
+            </span>
+            <span className="profile-text">
+              <span className="profile-name">{user.fullName}</span>
+              <span className="profile-role">
+                {user.role === "admin" ? "Admin · All branches" : `Front desk · ${user.branchName ?? "Branch"}`}
+              </span>
+            </span>
           </button>
-          <button type="button" className="theme-toggle" style={{ marginTop: 0 }} onClick={toggleTheme}>
-            <span>{theme === "dark" ? "Light mode" : "Dark mode"}</span>
-          </button>
-          <button type="button" className="theme-toggle" style={{ marginTop: 0 }} onClick={handleLogout}>
-            <span>Sign out</span>
-          </button>
+          <SettingsMenu
+            theme={theme}
+            onAccount={() => setShowAccount(true)}
+            onToggleTheme={toggleTheme}
+            onSignOut={handleLogout}
+          />
         </div>
       </aside>
 
@@ -873,7 +938,16 @@ export function GymApp({
 
           <button
             type="button"
-            className="btn btn-secondary new-member"
+            className="icon-btn topbar-search"
+            aria-label="Search"
+            onClick={() => setShowSearch(true)}
+          >
+            <IconSearch />
+          </button>
+
+          <button
+            type="button"
+            className="btn btn-quiet new-member"
             onClick={() => {
               setRegForm((f) => ({ ...f, branchId: branchId ?? branches[0]?.id ?? 1 }));
               setShowRegister(true);
@@ -892,42 +966,64 @@ export function GymApp({
         </header>
 
         <main className="shell" id="main">
-          <div className="branch-bar">
-            <div>
+          <div className="page-head">
+            <div className="page-heading">
               <h1 className="page-title">{pageTitle}</h1>
-              <p className="page-date tabular">{formatShortDate(todayDateStr)}</p>
+              <span className="page-date tabular">{formatShortDate(todayDateStr)}</span>
             </div>
 
-            <div className="branch-pills">
+            <div className="page-tools">
               {user.role === "admin" ? (
                 <>
-                  <button
-                    type="button"
-                    className={`branch-pill${branchId === null ? " is-active" : ""}`}
-                    onClick={() => refreshAll(null)}
-                  >
-                    All branches (Combined)
-                  </button>
-                  {branches.map((b) => (
+                  <div className="scope-seg" role="group" aria-label="Branch scope">
                     <button
-                      key={b.id}
                       type="button"
-                      className={`branch-pill${branchId === b.id ? " is-active" : ""}`}
-                      onClick={() => refreshAll(b.id)}
+                      className="scope-opt"
+                      aria-pressed={branchId === null}
+                      onClick={() => refreshAll(null)}
                     >
-                      {b.name}
+                      All
                     </button>
-                  ))}
+                    {branches.map((b) => (
+                      <button
+                        key={b.id}
+                        type="button"
+                        className="scope-opt"
+                        aria-pressed={branchId === b.id}
+                        onClick={() => refreshAll(b.id)}
+                      >
+                        {b.name.replace(/\s*\(.*\)\s*$/, "")}
+                      </button>
+                    ))}
+                  </div>
+                  <label className="visually-hidden" htmlFor="scope-select">
+                    Branch scope
+                  </label>
+                  <select
+                    id="scope-select"
+                    className="scope-select"
+                    value={branchId === null ? "all" : String(branchId)}
+                    onChange={(e) => refreshAll(e.target.value === "all" ? null : Number(e.target.value))}
+                  >
+                    <option value="all">All branches</option>
+                    {branches.map((b) => (
+                      <option key={b.id} value={b.id}>
+                        {b.name}
+                      </option>
+                    ))}
+                  </select>
                 </>
               ) : (
-                <span className="pill-tag">{user.branchName ?? "Assigned branch"}</span>
+                <span className="scope-fixed">{user.branchName ?? "Assigned branch"}</span>
               )}
-              <a
-                className="btn btn-secondary btn-sm"
-                href={`/api/export?type=${tab === "attendance" ? "attendance" : "members"}&branch=${branchParam}`}
-              >
-                Export CSV
-              </a>
+              {(tab === "overview" || tab === "members" || tab === "attendance") && (
+                <a
+                  className="text-btn"
+                  href={`/api/export?type=${tab === "attendance" ? "attendance" : "members"}&branch=${branchParam}`}
+                >
+                  Export CSV
+                </a>
+              )}
             </div>
           </div>
 
@@ -966,187 +1062,107 @@ export function GymApp({
             </div>
           )}
 
-          {tab === "overview" && (
+          {tab === "overview" && (() => {
+            const urgency = (m: MemberSnapshot) =>
+              m.state === "expired" ? 0 : m.state === "expires_today" ? 1 : m.state === "expiring_3d" ? 2 : m.state === "expiring_7d" ? 3 : 4;
+            const seen = new Set<number>();
+            const attention = [...dashboard.queues.dueForRenewal, ...dashboard.queues.inactive30d]
+              .filter((m) => (seen.has(m.id) ? false : (seen.add(m.id), true)))
+              .sort((a, b) => urgency(a) - urgency(b) || a.daysRemaining - b.daysRemaining || b.daysSinceActivity - a.daysSinceActivity);
+            const kinds = new Set(attention.map((m) => (urgency(m) === 0 ? "expired" : urgency(m) < 4 ? "expiring" : "inactive")));
+            const seeAllFilter: MemberFilter = kinds.size === 1 ? ([...kinds][0] as MemberFilter) : "all";
+            const mark = (m: MemberSnapshot): { tone: "act" | "watch" | "quiet"; text: string } => {
+              if (m.state === "expired") {
+                const d = Math.abs(m.daysRemaining);
+                return { tone: "act", text: d === 0 ? "Expired today" : `Expired ${plural(d, "day")} ago` };
+              }
+              if (m.state === "expires_today") return { tone: "act", text: "Ends today" };
+              if (m.state === "expiring_3d" || m.state === "expiring_7d")
+                return { tone: "watch", text: `Ends in ${plural(m.daysRemaining, "day")}` };
+              return { tone: "quiet", text: `Away ${plural(m.daysSinceActivity, "day")}` };
+            };
+            const nowHour = Number(
+              new Intl.DateTimeFormat("en-US", { hour: "numeric", hourCycle: "h23", timeZone: "Asia/Manila" }).format(new Date()),
+            );
+            const peakHour = dashboard.attendance.hourly.reduce((p, h) => (h.visits > p.visits ? h : p), dashboard.attendance.hourly[0]);
+            const daily = dashboard.attendance.dailyTrend;
+            const peakDay = daily.reduce((p, d) => (d.visits > p.visits ? d : p), daily[0]);
+            const weekTotal = daily.reduce((s, d) => s + d.visits, 0);
+            const dueSoon = dashboard.counts.expiringWindow + dashboard.counts.expiredUnrenewed;
+            return (
             <>
-              <section className="stat-strip" aria-label="Membership status summary">
-                <div className="stat-tile">
-                  <div className="stat-label">
-                    <span>Active memberships</span>
-                    <span className="pill-tag is-ok">Valid</span>
-                  </div>
-                  <div className="stat-value">{dashboard.counts.activeValid}</div>
-                  <div className="stat-sub">
+              <section className="ov-strip" aria-label="Today at a glance">
+                <div className="ov-stat">
+                  <span className="ov-stat-label">Active members</span>
+                  <span className="ov-stat-value">{dashboard.counts.activeValid}</span>
+                  <span className="ov-stat-sub">
                     {dashboard.counts.activeMonthly} monthly · {dashboard.counts.activeAnnual} annual
-                  </div>
+                  </span>
                 </div>
-
-                <div className="stat-tile">
-                  <div className="stat-label">
-                    <span>Expiring (7d &amp; 3d)</span>
-                    <span className="pill-tag is-warn">Due soon</span>
-                  </div>
-                  <div className="stat-value">{dashboard.counts.expiringWindow}</div>
-                  <div className="stat-sub">
-                    {dashboard.counts.expiring7d} in 4-7d · {dashboard.counts.expiring3d} in 1-3d ·{" "}
-                    {dashboard.counts.expiresToday} today
-                  </div>
+                <div className="ov-stat">
+                  <span className="ov-stat-label">Visits today</span>
+                  <span className="ov-stat-value">{dashboard.attendance.todayTotal}</span>
+                  <span className="ov-stat-sub">{plural(weekTotal, "visit")} this week</span>
                 </div>
+                <div className="ov-stat">
+                  <span className="ov-stat-label">
+                    {dueSoon > 0 && (
+                      <span
+                        className={`ov-dot ${dashboard.counts.expiredUnrenewed > 0 || dashboard.counts.expiresToday > 0 ? "ov-dot-act" : "ov-dot-watch"}`}
+                        aria-hidden="true"
+                      />
+                    )}
+                    Renewals due
+                  </span>
+                  <span className="ov-stat-value">{dueSoon}</span>
+                  <span className="ov-stat-sub">
+                    {dashboard.counts.expiredUnrenewed} expired · {dashboard.counts.expiringWindow} ending this week
+                  </span>
+                </div>
+                <div className="ov-stat">
+                  <span className="ov-stat-label">Away 30+ days</span>
+                  <span className="ov-stat-value">{dashboard.counts.inactive30d}</span>
+                  <span className="ov-stat-sub">{dashboard.counts.newThisMonth} new this month</span>
+                </div>
+              </section>
 
-                <div className="stat-tile">
-                  <div className="stat-label">
-                    <span>Expired unrenewed</span>
-                    <span className="pill-tag is-danger">Follow up</span>
-                  </div>
-                  <div className="stat-value">{dashboard.counts.expiredUnrenewed}</div>
-                  <div className="stat-sub">
+              <section className="panel-card ov-attention" aria-labelledby="ov-attention-title">
+                <div className="ov-group-head">
+                  <h2 id="ov-attention-title" className="ov-title">Needs attention</h2>
+                  {attention.length > 0 && <span className="ov-count">{attention.length}</span>}
+                  {attention.length > 6 && (
                     <button
                       type="button"
-                      className="btn btn-ghost btn-sm"
-                      style={{ padding: 0, height: "auto" }}
+                      className="ov-more"
                       onClick={() => {
-                        setMemberFilter("expired");
+                        setMemberFilter(seeAllFilter);
                         goTab("members");
                       }}
                     >
-                      View expired list →
+                      See all {attention.length}
                     </button>
-                  </div>
+                  )}
                 </div>
-
-                <div className="stat-tile">
-                  <div className="stat-label">
-                    <span>Inactive (30+ days)</span>
-                    <span className="pill-tag is-urgent">Win-back</span>
-                  </div>
-                  <div className="stat-value">{dashboard.counts.inactive30d}</div>
-                  <div className="stat-sub">
-                    {dashboard.counts.newThisMonth} new this mo · {dashboard.counts.returningMembers} returning
-                  </div>
-                </div>
-              </section>
-
-              {user.role === "admin" && branchId === null && dashboard.branchBreakdown.length > 1 && (
-                <section className="branch-grid" aria-label="Branch breakdown">
-                  {dashboard.branchBreakdown.map((b) => (
-                    <div key={b.branchId} className="panel-card">
-                      <div className="branch-bar" style={{ marginBottom: 10 }}>
-                        <div>
-                          <h2 style={{ fontSize: 16, fontWeight: 600 }}>{b.branchName}</h2>
-                          <p className="row-sub tabular">
-                            {plural(b.totalMembers, "member")} · {plural(b.todayCheckins, "visit")} today
-                          </p>
-                        </div>
-                        <button
-                          type="button"
-                          className="btn btn-secondary btn-sm"
-                          onClick={() => refreshAll(b.branchId)}
-                        >
-                          Open branch
-                        </button>
-                      </div>
-                      <div className="row-btns">
-                        <span className="pill-tag is-ok">{b.activeValid} active</span>
-                        <span className="pill-tag is-warn">{b.expiringSoon} expiring</span>
-                        <span className="pill-tag is-danger">{b.expired} expired</span>
-                        <span className="pill-tag is-urgent">{b.inactive30d} inactive 30d+</span>
-                      </div>
-                    </div>
-                  ))}
-                </section>
-              )}
-
-              <section className="branch-grid">
-                <div className="panel-card">
-                  <div className="branch-bar" style={{ marginBottom: 8 }}>
-                    <div>
-                      <h2 style={{ fontSize: 15, fontWeight: 600 }}>Today&apos;s customer traffic</h2>
-                      <p className="row-sub tabular">{plural(dashboard.attendance.todayTotal, "check-in")} today</p>
-                    </div>
-                  </div>
-                  <div
-                    className="mini-bars"
-                    style={{ gridTemplateColumns: `repeat(${dashboard.attendance.hourly.length}, minmax(0, 1fr))` }}
-                  >
-                    {dashboard.attendance.hourly.map((h) => {
-                      const pct = h.visits === 0 ? 0 : Math.max(10, Math.round((h.visits / maxHourly) * 100));
+                {attention.length === 0 ? (
+                  <p className="ov-empty">Nobody needs you right now.</p>
+                ) : (
+                  <ul className="ov-list">
+                    {attention.slice(0, 6).map((m) => {
+                      const s = mark(m);
+                      const needsRenewal = urgency(m) < 4;
                       return (
-                        <div key={h.hour} className="mini-bar-col">
-                          <span className="mini-bar-num">{h.visits > 0 ? h.visits : ""}</span>
-                          <div className="mini-bar-track">
-                            <div
-                              className={`mini-bar-fill${h.visits === 0 ? " is-zero" : ""}`}
-                              style={{ height: `${pct}%` }}
-                            />
-                          </div>
-                          <span className="mini-bar-lbl">{h.label}</span>
-                        </div>
-                      );
-                    })}
-                  </div>
-                </div>
-
-                <div className="panel-card">
-                  <div className="branch-bar" style={{ marginBottom: 8 }}>
-                    <div>
-                      <h2 style={{ fontSize: 15, fontWeight: 600 }}>7-day daily attendance</h2>
-                      <p className="row-sub">Check-in trend over the last 7 days</p>
-                    </div>
-                  </div>
-                  <div className="mini-bars" style={{ gridTemplateColumns: "repeat(7, minmax(0, 1fr))" }}>
-                    {dashboard.attendance.dailyTrend.map((d) => {
-                      const pct = d.visits === 0 ? 0 : Math.max(12, Math.round((d.visits / maxDaily) * 100));
-                      return (
-                        <div key={d.date} className="mini-bar-col">
-                          <span className="mini-bar-num">{d.visits}</span>
-                          <div className="mini-bar-track">
-                            <div
-                              className={`mini-bar-fill is-ok${d.visits === 0 ? " is-zero" : ""}`}
-                              style={{ height: `${pct}%` }}
-                            />
-                          </div>
-                          <span className="mini-bar-lbl">{d.label}</span>
-                        </div>
-                      );
-                    })}
-                  </div>
-                </div>
-              </section>
-
-              <section className="branch-grid">
-                <div className="panel-card">
-                  <div className="branch-bar" style={{ marginBottom: 12 }}>
-                    <div>
-                      <h2 style={{ fontSize: 15, fontWeight: 600 }}>Due for renewal &amp; expired</h2>
-                      <p className="row-sub">Flagged at 7 days, 3 days, expiration day, and past due</p>
-                    </div>
-                    <span className="pill-tag is-danger">{plural(dashboard.queues.dueForRenewal.length, "member")}</span>
-                  </div>
-                  <div className="row-list">
-                    {dashboard.queues.dueForRenewal.length === 0 ? (
-                      <p className="row-sub">All memberships are current.</p>
-                    ) : (
-                      dashboard.queues.dueForRenewal.slice(0, 8).map((m) => (
-                        <div key={m.id} className="row-item">
-                          <div className="row-main">
-                            <div className="avatar-dot">{m.initials}</div>
-                            <div className="row-text">
-                              <button
-                                type="button"
-                                className="btn btn-ghost btn-sm"
-                                style={{ padding: 0, height: "auto", fontWeight: 600 }}
-                                onClick={() => openDrawer(m.id)}
-                              >
-                                {m.fullName}
-                              </button>
-                              <div className="row-sub tabular">
-                                {m.memberCode} · {m.branchName} · Exp {formatShortDate(m.expiresOn)}
-                              </div>
-                            </div>
-                          </div>
-                          <div className="row-btns">
-                            <span className={`pill-tag is-${stateTone(m.state)}`}>
-                              {formatDaysBadge(m.daysRemaining)}
+                        <li key={m.id} className="ov-row">
+                          <div className="ov-who">
+                            <button type="button" className="ov-name" onClick={() => openDrawer(m.id)}>
+                              {m.fullName}
+                            </button>
+                            <span className="ov-code">
+                              {m.memberCode}
+                              {branchId === null && dashboard.branchBreakdown.length > 1 ? ` · ${m.branchName}` : ""}
                             </span>
+                          </div>
+                          <StatusMark tone={s.tone}>{s.text}</StatusMark>
+                          {needsRenewal ? (
                             <button
                               type="button"
                               className="btn btn-secondary btn-sm"
@@ -1157,206 +1173,231 @@ export function GymApp({
                             >
                               Renew
                             </button>
-                          </div>
-                        </div>
-                      ))
-                    )}
-                  </div>
-                </div>
+                          ) : (
+                            <button
+                              type="button"
+                              className="btn btn-secondary btn-sm"
+                              disabled={busy}
+                              onClick={() => quickCheckinCode(m.memberCode)}
+                            >
+                              Check in
+                            </button>
+                          )}
+                        </li>
+                      );
+                    })}
+                  </ul>
+                )}
+              </section>
 
-                <div className="panel-card">
-                  <div className="branch-bar" style={{ marginBottom: 12 }}>
-                    <div>
-                      <h2 style={{ fontSize: 15, fontWeight: 600 }}>30-day inactive members</h2>
-                      <p className="row-sub">Members with 30 or more days since their last check-in</p>
+              {user.role === "admin" && branchId === null && dashboard.branchBreakdown.length > 1 && (
+                <section className="ov-branches" aria-label="Branches">
+                  {dashboard.branchBreakdown.map((b) => (
+                    <div key={b.branchId} className="panel-card ov-branch">
+                      <h2 className="ov-title">{b.branchName}</h2>
+                      <p className="ov-stat-sub">
+                        {plural(b.totalMembers, "member")} · {plural(b.todayCheckins, "visit")} today ·{" "}
+                        {b.needAttention} need attention
+                      </p>
+                      <button type="button" className="ov-more ov-open" onClick={() => refreshAll(b.branchId)}>
+                        Open branch
+                      </button>
                     </div>
-                    <span className="pill-tag is-urgent">{plural(dashboard.queues.inactive30d.length, "member")}</span>
-                  </div>
-                  <div className="row-list">
-                    {dashboard.queues.inactive30d.length === 0 ? (
-                      <p className="row-sub">No inactive members over 30 days.</p>
-                    ) : (
-                      dashboard.queues.inactive30d.slice(0, 8).map((m) => (
-                        <div key={m.id} className="row-item">
-                          <div className="row-main">
-                            <div className="avatar-dot">{m.initials}</div>
-                            <div className="row-text">
-                              <button
-                                type="button"
-                                className="btn btn-ghost btn-sm"
-                                style={{ padding: 0, height: "auto", fontWeight: 600 }}
-                                onClick={() => openDrawer(m.id)}
-                              >
-                                {m.fullName}
-                              </button>
-                              <div className="row-sub tabular">
-                                {m.branchName} · Last visit {formatShortDate(m.activityAnchorDate)}
-                              </div>
-                            </div>
+                  ))}
+                </section>
+              )}
+
+              <section className="ov-charts">
+                <figure className="panel-card chart chart-hourly">
+                  <figcaption className="ov-chart-head">
+                    <h2 className="ov-title">Traffic today</h2>
+                    <span className="ov-stat-sub">{plural(dashboard.attendance.todayTotal, "check-in")}</span>
+                  </figcaption>
+                  <div className="chart-plot" style={{ "--cols": dashboard.attendance.hourly.length } as CSSProperties}>
+                    {dashboard.attendance.hourly.map((h, i) => {
+                      const pct = h.visits === 0 ? 0 : Math.max(6, Math.round((h.visits / maxHourly) * 100));
+                      const isNow = h.hour === nowHour;
+                      const isPeak = h === peakHour && h.visits > 0;
+                      return (
+                        <div
+                          key={h.hour}
+                          className={`chart-col${isNow ? " is-now" : ""}${isPeak ? " is-peak" : ""}${i % 3 !== 0 ? " is-minor" : ""}`}
+                        >
+                          <span className="chart-value">{isNow || isPeak ? h.visits : ""}</span>
+                          <div className="chart-track">
+                            <div className={`chart-bar${h.visits === 0 ? " is-zero" : ""}`} style={{ height: `${pct}%` }} />
                           </div>
-                          <div className="row-btns">
-                            <span className="pill-tag is-urgent">{m.daysSinceActivity}d absent</span>
-                            {m.email && (
-                              <button
-                                type="button"
-                                className="btn btn-secondary btn-sm"
-                                disabled={busy}
-                                onClick={() => handleManualReminder(m, "inactive_30d")}
-                              >
-                                Email win-back
-                              </button>
-                            )}
-                          </div>
+                          <span className="chart-label">{h.label}</span>
                         </div>
-                      ))
-                    )}
+                      );
+                    })}
                   </div>
-                </div>
+                </figure>
+
+                <figure className="panel-card chart chart-daily">
+                  <figcaption className="ov-chart-head">
+                    <h2 className="ov-title">Last 7 days</h2>
+                    <span className="ov-stat-sub">{plural(weekTotal, "visit")}</span>
+                  </figcaption>
+                  <div className="chart-plot" style={{ "--cols": daily.length } as CSSProperties}>
+                    {daily.map((d, i) => {
+                      const pct = d.visits === 0 ? 0 : Math.max(6, Math.round((d.visits / maxDaily) * 100));
+                      const isNow = i === daily.length - 1;
+                      const isPeak = d === peakDay && d.visits > 0;
+                      return (
+                        <div key={d.date} className={`chart-col${isNow ? " is-now" : ""}${isPeak ? " is-peak" : ""}`}>
+                          <span className="chart-value">{isNow || isPeak ? d.visits : ""}</span>
+                          <div className="chart-track">
+                            <div className={`chart-bar${d.visits === 0 ? " is-zero" : ""}`} style={{ height: `${pct}%` }} />
+                          </div>
+                          <span className="chart-label">{d.label}</span>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </figure>
               </section>
             </>
-          )}
+            );
+          })()}
 
           {tab === "members" && (
-            <section className="panel-card">
-              <div className="branch-bar" style={{ marginBottom: 14 }}>
-                <div className="branch-pills">
+            <section className="panel-card members-panel">
+              <div className="mt-toolbar">
+                <div className="seg" role="group" aria-label="Show members">
                   {(
                     [
-                      ["all", "All", dashboard.counts.total],
-                      ["active", "Active", dashboard.counts.activeValid - dashboard.counts.expiringWindow],
-                      ["expiring", "Expiring ≤7d", dashboard.counts.expiringWindow],
-                      ["expired", "Expired", dashboard.counts.expiredUnrenewed],
-                      ["inactive", "Inactive 30d+", dashboard.counts.inactive30d],
-                      ["returning", "Returning", dashboard.counts.returningMembers],
-                    ] as Array<[MemberFilter, string, number]>
-                  ).map(([key, label, count]) => (
-                    <button
-                      key={key}
-                      type="button"
-                      className={`branch-pill${memberFilter === key ? " is-active" : ""}`}
-                      onClick={() => setMemberFilter(key)}
-                    >
-                      {label} <span className="tabular">({Math.max(0, count)})</span>
-                    </button>
-                  ))}
+                      ["all", "All"],
+                      ["attention", "Needs attention"],
+                    ] as const
+                  ).map(([key, label]) => {
+                    const pressed =
+                      key === "all" ? memberFilter === "all" : memberFilter === "attention";
+                    const n = dashboard.counts.expiringWindow + dashboard.counts.expiredUnrenewed;
+                    return (
+                      <button
+                        key={key}
+                        type="button"
+                        className="seg-btn"
+                        aria-pressed={pressed}
+                        onClick={() => setMemberFilter(key === "all" ? "all" : "attention")}
+                      >
+                        {label}
+                        {key === "attention" && n > 0 && <span className="seg-count tabular">{n}</span>}
+                      </button>
+                    );
+                  })}
                 </div>
-
                 <input
                   type="search"
-                  aria-label="Filter members"
+                  className="mt-search"
+                  aria-label="Search members"
                   value={memberSearch}
                   onChange={(e) => setMemberSearch(e.target.value)}
-                  placeholder="Filter by name, code, phone, branch"
-                  style={{
-                    fontSize: 16,
-                    padding: "8px 12px",
-                    borderRadius: 8,
-                    border: "1px solid var(--line-strong)",
-                    background: "var(--bg)",
-                    color: "var(--text)",
-                    width: "min(280px, 100%)",
-                  }}
+                  placeholder="Search name, code or phone"
                 />
+                <select
+                  className="mt-more"
+                  aria-label="More filters"
+                  value={["active", "inactive", "returning", "expiring", "expired"].includes(memberFilter) ? memberFilter : ""}
+                  onChange={(e) => setMemberFilter((e.target.value || "all") as MemberFilter)}
+                >
+                  <option value="">More</option>
+                  <option value="expiring">Ending soon</option>
+                  <option value="expired">Expired</option>
+                  <option value="active">Active</option>
+                  <option value="inactive">Away 30+ days</option>
+                  <option value="returning">Returning</option>
+                </select>
               </div>
 
-              <div className="table-scroll">
-                <table className="simple-table">
+              <div className="mt-wrap">
+                <table className="mt-table">
                   <thead>
                     <tr>
-                      <th>Member</th>
-                      <th>Branch &amp; Plan</th>
-                      <th>Cycle Dates</th>
-                      <th>Status</th>
-                      <th>Last Visit</th>
-                      <th>Actions</th>
+                      <th scope="col">Member</th>
+                      <th scope="col">Plan</th>
+                      <th scope="col">Ends</th>
+                      <th scope="col">Status</th>
+                      <th scope="col">Last visit</th>
+                      <th scope="col">
+                        <span className="mt-sr">Actions</span>
+                      </th>
                     </tr>
                   </thead>
                   <tbody>
                     {filteredMembers.length === 0 ? (
-                      <tr>
-                        <td colSpan={6} className="row-sub" style={{ textAlign: "center", padding: 24 }}>
-                          No members match the current filter.
-                        </td>
+                      <tr className="mt-empty">
+                        <td colSpan={6}>No members match.</td>
                       </tr>
                     ) : (
-                      filteredMembers.map((m) => (
-                        <tr key={m.id}>
-                          <td>
-                            <div className="row-main">
-                              <div className="avatar-dot">{m.initials}</div>
-                              <div className="row-text">
-                                <div className="row-title">{m.fullName}</div>
-                                <div className="row-sub tabular">
-                                  {m.memberCode}
-                                  {m.phone ? ` · ${m.phone}` : ""}
-                                  {m.email ? ` · ${m.email}` : ""}
-                                </div>
-                              </div>
-                            </div>
-                          </td>
-                          <td>
-                            <div className="row-btns">
-                              <span className="pill-tag">{m.branchName}</span>
-                              <span className="pill-tag">{m.planType === "annual" ? "Annual" : "Monthly"}</span>
-                            </div>
-                          </td>
-                          <td className="tabular">
-                            <div>
-                              {formatShortDate(m.startsOn)} → {formatShortDate(m.expiresOn)}
-                            </div>
-                            <div className="row-sub">Joined {formatShortDate(m.joinedOn)}</div>
-                          </td>
-                          <td>
-                            <span className={`pill-tag is-${stateTone(m.state)}`}>
-                              {stateLabel(m.state)} · {formatDaysBadge(m.daysRemaining)}
-                            </span>
-                          </td>
-                          <td className="tabular">
-                            <div>{m.lastCheckinAt ? formatShortDate(m.lastCheckinAt) : "Never"}</div>
-                            <div className="row-sub">
-                              {plural(m.totalCheckins, "visit")}
-                              {m.isInactive30Days ? ` · ${m.daysSinceActivity}d inactive` : ""}
-                            </div>
-                          </td>
-                          <td>
-                            <div className="row-btns">
-                              <button
-                                type="button"
-                                className="btn btn-secondary btn-sm"
-                                disabled={busy}
-                                onClick={() => quickCheckinCode(m.memberCode)}
-                              >
-                                Check in
+                      filteredMembers.map((m) => {
+                        const renewFirst = needsRenewal(m);
+                        const startRenew = () => {
+                          setRenewTarget(m);
+                          setRenewPlan(m.planType);
+                        };
+                        return (
+                          <tr key={m.id}>
+                            <td className="m-name" data-label="Member">
+                              <button type="button" className="m-name-btn" onClick={() => openDrawer(m.id)}>
+                                {m.fullName}
                               </button>
-                              <button
-                                type="button"
-                                className="btn btn-secondary btn-sm"
-                                onClick={() => {
-                                  setRenewTarget(m);
-                                  setRenewPlan(m.planType);
-                                }}
-                              >
-                                Renew
-                              </button>
-                              <button type="button" className="btn btn-ghost btn-sm" onClick={() => openEditModal(m)}>
-                                Edit
-                              </button>
-                              <button type="button" className="btn btn-ghost btn-sm" onClick={() => openDrawer(m.id)}>
-                                History
-                              </button>
-                              {user.role === "admin" && (
+                              <span className="m-sub tabular">
+                                {m.memberCode}
+                                {m.phone ? ` · ${m.phone}` : ""}
+                              </span>
+                            </td>
+                            <td className="m-plan" data-label="Plan">
+                              {m.planType === "annual" ? "Annual" : "Monthly"}
+                              {branchId === null ? ` · ${m.branchName.replace(/\s*\(.*\)$/, "")}` : ""}
+                            </td>
+                            <td className="m-ends tabular" data-label="Ends">
+                              <span className="m-cell-label">Ends </span>
+                              {shortDay(m.expiresOn, todayDateStr)}
+                            </td>
+                            <td className="m-status" data-label="Status">
+                              <MemberMark member={m} />
+                            </td>
+                            <td className="m-visit tabular" data-label="Last visit">
+                              <span className="m-cell-label">Last visit </span>
+                              {lastVisitLabel(m, todayDateStr)}
+                            </td>
+                            <td className="m-actions">
+                              <div className="m-actions-inner">
                                 <button
                                   type="button"
-                                  className="btn btn-ghost btn-sm tone-danger"
-                                  onClick={() => handleDeleteMember(m)}
+                                  className="btn btn-secondary btn-sm"
+                                  disabled={busy}
+                                  onClick={renewFirst ? startRenew : () => quickCheckinCode(m.memberCode)}
                                 >
-                                  Delete
+                                  {renewFirst ? "Renew" : "Check in"}
                                 </button>
-                              )}
-                            </div>
-                          </td>
-                        </tr>
-                      ))
+                                <OverflowMenu
+                                  label={`More for ${m.fullName}`}
+                                  items={[
+                                    renewFirst
+                                      ? { label: "Check in", onSelect: () => quickCheckinCode(m.memberCode), disabled: busy }
+                                      : { label: "Renew", onSelect: startRenew },
+                                    { label: "Edit", onSelect: () => openEditModal(m) },
+                                    { label: "History", onSelect: () => openDrawer(m.id) },
+                                    ...(user.role === "admin"
+                                      ? [
+                                          {
+                                            label: "Delete",
+                                            danger: true,
+                                            onSelect: () => handleDeleteMember(m),
+                                            confirm: { question: `Delete ${m.fullName} and their history?`, action: "Delete" },
+                                          },
+                                        ]
+                                      : []),
+                                  ]}
+                                />
+                              </div>
+                            </td>
+                          </tr>
+                        );
+                      })
                     )}
                   </tbody>
                 </table>
@@ -1380,186 +1421,173 @@ export function GymApp({
 
           {tab === "attendance" && (
             <section className="panel-card">
-              <div className="branch-bar" style={{ marginBottom: 14 }}>
+              <div className="attlog-head">
                 <div>
-                  <h2 style={{ fontSize: 16, fontWeight: 600 }}>Today&apos;s attendance log</h2>
-                  <p className="row-sub tabular">{plural(dashboard.todayCheckins.length, "check-in")} recorded today</p>
+                  <h2 className="attlog-title">Today&apos;s visits</h2>
+                  <p className="row-sub tabular">
+                    {dashboard.todayCheckins.length === 0
+                      ? "No check-ins yet today"
+                      : `${plural(dashboard.todayCheckins.length, "check-in")} today`}
+                  </p>
                 </div>
-                <a className="btn btn-secondary btn-sm" href={`/api/export?type=attendance&branch=${branchParam}`}>
-                  Export Attendance CSV
-                </a>
               </div>
-              <div className="table-scroll">
-                <table className="simple-table">
-                  <thead>
-                    <tr>
-                      <th>Time</th>
-                      <th>Member</th>
-                      <th>Code</th>
-                      <th>Branch</th>
-                      <th>Profile</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {dashboard.todayCheckins.length === 0 ? (
-                      <tr>
-                        <td colSpan={5} className="row-sub" style={{ textAlign: "center", padding: 24 }}>
-                          No check-ins yet today. Use the top bar to check members in.
-                        </td>
-                      </tr>
-                    ) : (
-                      dashboard.todayCheckins.map((log) => (
-                        <tr key={log.id}>
-                          <td className="tabular">{log.checkedInAt.slice(11, 16)}</td>
-                          <td>{log.fullName}</td>
-                          <td className="tabular">{log.memberCode}</td>
-                          <td>
-                            <span className="pill-tag">{log.branchName}</span>
-                          </td>
-                          <td>
+              {dashboard.todayCheckins.length === 0 ? (
+                <p className="row-sub attlog-empty">Check members in from the top bar and they show up here.</p>
+              ) : (
+                (() => {
+                  const snapById = new Map(dashboard.snapshots.map((s) => [s.id, s]));
+                  const showBranch = branchId === null && branches.length > 1;
+                  return (
+                    <ul className="attlog-list" aria-label="Today's check-ins, newest first">
+                      {dashboard.todayCheckins.map((log) => (
+                        <li key={log.id} className="attlog-row">
+                          <span className="attlog-time tabular">{log.checkedInAt.slice(11, 16)}</span>
+                          <span className="attlog-who">
                             <button
                               type="button"
-                              className="btn btn-ghost btn-sm"
+                              className="attlog-name"
                               onClick={() => openDrawer(log.memberId)}
+                              aria-label={`${log.fullName}, open visit history`}
                             >
-                              History
+                              {log.fullName}
                             </button>
-                          </td>
-                        </tr>
-                      ))
-                    )}
-                  </tbody>
-                </table>
-              </div>
+                            <span className="row-sub tabular">
+                              {log.memberCode}
+                              {showBranch ? ` · ${log.branchName}` : ""}
+                            </span>
+                          </span>
+                          <span className="attlog-mark">{doorMark(snapById.get(log.memberId))}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  );
+                })()
+              )}
             </section>
           )}
 
           {tab === "reminders" && (
             <>
               <section className="panel-card">
-                <div className="branch-bar">
+                <div className="rem-head">
                   <div>
-                    <h2 style={{ fontSize: 16, fontWeight: 600 }}>Free email reminders &amp; Vercel daily cron</h2>
+                    <h2 className="rem-title">Email reminders</h2>
                     <p className="row-sub">
-                      Checks 7-day, 3-day, and expiration-day alerts plus 30-day inactive members idempotently.
+                      Sent once a day, each at most once per member.
+                      {emailLive ? "" : " Email isn't connected yet, so reminders are saved as previews."}
                     </p>
                   </div>
-                  <div className="row-btns">
-                    <span className={`pill-tag ${emailLive ? "is-ok" : "is-warn"}`}>
-                      Email (Resend free tier): {emailLive ? "Live" : "Preview outbox"}
-                    </span>
-                    <button type="button" className="btn btn-primary btn-sm" disabled={busy} onClick={handleRunReminders}>
-                      Run reminder check now
-                    </button>
-                  </div>
+                  <button type="button" className="btn btn-primary btn-sm" disabled={busy} onClick={handleRunReminders}>
+                    Run today&apos;s reminders
+                  </button>
                 </div>
-              </section>
-
-              <section className="branch-grid">
-                {templates.map((tpl, idx) => (
-                  <div key={tpl.triggerType} className="panel-card">
-                    <div className="branch-bar" style={{ marginBottom: 10 }}>
-                      <div>
-                        <h3 style={{ fontSize: 14, fontWeight: 600 }}>{tpl.label}</h3>
-                        <p className="row-sub tabular">{tpl.triggerType}</p>
+                <ul className="rem-list" aria-label="Reminder messages">
+                  {templates.map((tpl, idx) => (
+                    <li key={tpl.triggerType} className="rem-item">
+                      <div className="rem-item-head">
+                        <span className="rem-item-text">
+                          <span className="rem-item-name">{tpl.label}</span>
+                          <span className="row-sub">{tpl.isEnabled ? tpl.subject : "Off"}</span>
+                        </span>
+                        <label className="rem-switch">
+                          <input
+                            type="checkbox"
+                            role="switch"
+                            checked={tpl.isEnabled}
+                            disabled={user.role !== "admin" || busy}
+                            aria-label={`${tpl.label} reminder`}
+                            onChange={(e) => {
+                              const updated = { ...tpl, isEnabled: e.target.checked };
+                              const next = [...templates];
+                              next[idx] = updated;
+                              setTemplates(next);
+                              void handleSaveTemplate(updated);
+                            }}
+                          />
+                          <span className="rem-switch-track" aria-hidden="true" />
+                        </label>
                       </div>
-                      <label style={{ display: "inline-flex", alignItems: "center", gap: 6, fontSize: 13 }}>
-                        <input
-                          type="checkbox"
-                          checked={tpl.isEnabled}
-                          disabled={user.role !== "admin"}
-                          onChange={(e) => {
-                            const next = [...templates];
-                            next[idx] = { ...tpl, isEnabled: e.target.checked };
-                            setTemplates(next);
-                          }}
-                        />
-                        Enabled
-                      </label>
-                    </div>
-                    <div className="form-field" style={{ marginBottom: 10 }}>
-                      <label htmlFor={`${fid}-tpl-${tpl.triggerType}-subject`}>Subject</label>
-                      <input id={`${fid}-tpl-${tpl.triggerType}-subject`}
-                        type="text"
-                        value={tpl.subject}
-                        disabled={user.role !== "admin"}
-                        onChange={(e) => {
-                          const next = [...templates];
-                          next[idx] = { ...tpl, subject: e.target.value };
-                          setTemplates(next);
-                        }}
-                      />
-                    </div>
-                    <div className="form-field">
-                      <label htmlFor={`${fid}-tpl-${tpl.triggerType}-body`}>Message body</label>
-                      <textarea id={`${fid}-tpl-${tpl.triggerType}-body`}
-                        value={tpl.bodyTemplate}
-                        disabled={user.role !== "admin"}
-                        onChange={(e) => {
-                          const next = [...templates];
-                          next[idx] = { ...tpl, bodyTemplate: e.target.value };
-                          setTemplates(next);
-                        }}
-                      />
-                    </div>
-                    {user.role === "admin" && (
-                      <div style={{ marginTop: 10, display: "flex", justifyContent: "flex-end" }}>
-                        <button
-                          type="button"
-                          className="btn btn-secondary btn-sm"
-                          disabled={busy}
-                          onClick={() => handleSaveTemplate(tpl)}
-                        >
-                          Save template
-                        </button>
-                      </div>
-                    )}
-                  </div>
-                ))}
+                      <details className="rem-edit">
+                        <summary>{user.role === "admin" ? "Edit message" : "View message"}</summary>
+                        <div className="form-field" style={{ marginBottom: 10 }}>
+                          <label htmlFor={`${fid}-tpl-${tpl.triggerType}-subject`}>Subject</label>
+                          <input id={`${fid}-tpl-${tpl.triggerType}-subject`}
+                            type="text"
+                            value={tpl.subject}
+                            disabled={user.role !== "admin"}
+                            onChange={(e) => {
+                              const next = [...templates];
+                              next[idx] = { ...tpl, subject: e.target.value };
+                              setTemplates(next);
+                            }}
+                          />
+                        </div>
+                        <div className="form-field">
+                          <label htmlFor={`${fid}-tpl-${tpl.triggerType}-body`}>Message body</label>
+                          <textarea id={`${fid}-tpl-${tpl.triggerType}-body`}
+                            value={tpl.bodyTemplate}
+                            disabled={user.role !== "admin"}
+                            onChange={(e) => {
+                              const next = [...templates];
+                              next[idx] = { ...tpl, bodyTemplate: e.target.value };
+                              setTemplates(next);
+                            }}
+                          />
+                        </div>
+                        {user.role === "admin" && (
+                          <div className="rem-item-actions">
+                            <button
+                              type="button"
+                              className="btn btn-secondary btn-sm"
+                              disabled={busy}
+                              onClick={() => handleSaveTemplate(tpl)}
+                            >
+                              Save message
+                            </button>
+                          </div>
+                        )}
+                      </details>
+                    </li>
+                  ))}
+                </ul>
               </section>
 
               <section className="panel-card">
-                <h2 style={{ fontSize: 15, fontWeight: 600, marginBottom: 12 }}>Dispatch log</h2>
-                <div className="table-scroll">
-                  <table className="simple-table">
-                    <thead>
-                      <tr>
-                        <th>Time</th>
-                        <th>Member</th>
-                        <th>Branch</th>
-                        <th>Trigger</th>
-                        <th>Recipient</th>
-                        <th>Status</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {dispatches.length === 0 ? (
+                <h2 className="rem-title" style={{ marginBottom: 12 }}>Sent reminders</h2>
+                {dispatches.length === 0 ? (
+                  <p className="row-sub">Nothing sent yet. Run today&apos;s reminders to send the first batch.</p>
+                ) : (
+                  <div className="table-scroll">
+                    <table className="simple-table rem-log">
+                      <thead>
                         <tr>
-                          <td colSpan={6} className="row-sub" style={{ textAlign: "center", padding: 20 }}>
-                            No reminders dispatched yet. Click &quot;Run reminder check now&quot;.
-                          </td>
+                          <th>When</th>
+                          <th>Member</th>
+                          <th>Reminder</th>
+                          <th>
+                            <span className="visually-hidden">Delivery</span>
+                          </th>
                         </tr>
-                      ) : (
-                        dispatches.map((d) => (
+                      </thead>
+                      <tbody>
+                        {dispatches.map((d) => (
                           <tr key={d.id}>
-                            <td className="tabular">{d.dispatchedAt}</td>
-                            <td>{d.fullName}</td>
+                            <td className="row-sub tabular">{shortStamp(d.dispatchedAt)}</td>
                             <td>
-                              <span className="pill-tag">{d.branchName}</span>
-                            </td>
-                            <td className="tabular">{d.triggerType}</td>
-                            <td className="row-sub">{d.recipient}</td>
-                            <td>
-                              <span className={`pill-tag ${d.deliveryStatus === "sent_live" ? "is-ok" : "is-warn"}`}>
-                                {d.deliveryStatus}
+                              <span className="rem-log-name">{d.fullName}</span>
+                              <span className="row-sub rem-log-sub">
+                                {d.recipient}
+                                {branchId === null && branches.length > 1 ? ` · ${d.branchName}` : ""}
                               </span>
                             </td>
+                            <td>{reminderLabel(d.triggerType)}</td>
+                            <td>{deliveryMark(d.deliveryStatus, emailLive)}</td>
                           </tr>
-                        ))
-                      )}
-                    </tbody>
-                  </table>
-                </div>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
               </section>
             </>
           )}
@@ -1569,17 +1597,17 @@ export function GymApp({
               <section className="panel-card">
                 <div className="branch-bar">
                   <div>
-                    <h2 style={{ fontSize: 16, fontWeight: 600 }}>Backups &amp; Exports</h2>
+                    <h2 className="staff-title">Backups</h2>
                     <p className="row-sub">
-                      Download a full JSON snapshot of branches, staff, members, cycles, and attendance logs anytime.
+                      A full copy of branches, staff, members, renewals and visits. Download one before big changes.
                     </p>
                   </div>
                   <div className="row-btns">
-                    <a className="btn btn-primary btn-sm" href="/api/backup">
-                      Download JSON Backup
+                    <a className="btn btn-secondary btn-sm" href="/api/backup">
+                      Download backup
                     </a>
-                    <a className="btn btn-secondary btn-sm" href="/api/export?type=members&branch=all">
-                      Export All Members CSV
+                    <a className="btn btn-ghost btn-sm" href="/api/export?type=members&branch=all">
+                      Members CSV
                     </a>
                   </div>
                 </div>
@@ -1591,7 +1619,7 @@ export function GymApp({
 
               <section className="branch-grid">
                 <div className="panel-card">
-                  <h2 style={{ fontSize: 15, fontWeight: 600, marginBottom: 12 }}>Gym Branches (2 locations)</h2>
+                  <h2 className="staff-title" style={{ marginBottom: 12 }}>Branches</h2>
                   <div className="row-list">
                     {branches.map((b, idx) => (
                       <div key={b.id} className="row-item" style={{ flexDirection: "column", gap: 8 }}>
@@ -1624,7 +1652,7 @@ export function GymApp({
                         <div style={{ alignSelf: "flex-end" }}>
                           <button
                             type="button"
-                            className="btn btn-secondary btn-sm"
+                            className="btn btn-ghost btn-sm"
                             disabled={busy}
                             onClick={() => handleRenameBranch(b)}
                           >
@@ -1637,7 +1665,7 @@ export function GymApp({
                 </div>
 
                 <div className="panel-card">
-                  <h2 style={{ fontSize: 15, fontWeight: 600, marginBottom: 12 }}>Add Admin or Front-Desk Staff</h2>
+                  <h2 className="staff-title" style={{ marginBottom: 12 }}>Add a staff login</h2>
                   <form className="form-2col" onSubmit={handleCreateStaff}>
                     <div className="form-field is-full">
                       <label htmlFor={`${fid}-full-name-0`}>Full name</label>
@@ -1677,8 +1705,8 @@ export function GymApp({
                           setStaffForm({ ...staffForm, role: e.target.value === "admin" ? "admin" : "staff" })
                         }
                       >
-                        <option value="staff">Front-Desk Staff (Single Branch)</option>
-                        <option value="admin">Admin (All Branches)</option>
+                        <option value="staff">Front desk (one branch)</option>
+                        <option value="admin">Admin (all branches)</option>
                       </select>
                     </div>
                     {staffForm.role === "staff" && (
@@ -1706,61 +1734,44 @@ export function GymApp({
               </section>
 
               <section className="panel-card">
-                <h2 style={{ fontSize: 15, fontWeight: 600, marginBottom: 12 }}>Staff accounts</h2>
-                <div className="table-scroll">
-                  <table className="simple-table">
-                    <thead>
-                      <tr>
-                        <th>Name</th>
-                        <th>Email</th>
-                        <th>Role &amp; Access</th>
-                        <th>Status</th>
-                        <th>Action</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {staff.map((acc) => (
-                        <tr key={acc.id}>
-                          <td>{acc.fullName}</td>
-                          <td className="row-sub">{acc.email}</td>
-                          <td>
-                            <span className="pill-tag">
-                              {acc.role === "admin" ? "Admin · All Branches" : `Staff · ${acc.branchName ?? "Unassigned"}`}
-                            </span>
-                          </td>
-                          <td>
-                            <span className={`pill-tag ${acc.isActive ? "is-ok" : "is-danger"}`}>
-                              {acc.isActive ? "Active" : "Disabled"}
-                            </span>
-                          </td>
-                          <td>
-                            {acc.id !== user.id ? (
-                              <div className="row-btns staff-actions">
-                                <button
-                                  type="button"
-                                  className="btn btn-secondary btn-sm"
-                                  disabled={busy}
-                                  onClick={() => handleToggleStaff(acc)}
-                                >
-                                  {acc.isActive ? "Disable" : "Enable"}
-                                </button>
-                                <button
-                                  type="button"
-                                  className="btn btn-ghost btn-sm"
-                                  onClick={() => setResetTarget(acc)}
-                                >
-                                  Reset password
-                                </button>
-                              </div>
-                            ) : (
-                              <span className="row-sub">You</span>
-                            )}
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
+                <h2 className="staff-title" style={{ marginBottom: 12 }}>Staff</h2>
+                <ul className="staff-list" aria-label="Staff accounts">
+                  {staff.map((acc) => (
+                    <li key={acc.id} className={`staff-row${acc.isActive ? "" : " is-disabled"}`}>
+                      <span className="staff-row-text">
+                        <span className="staff-row-name">
+                          {acc.fullName}
+                          {acc.id === user.id ? <span className="row-sub"> (you)</span> : null}
+                        </span>
+                        <span className="row-sub staff-row-email">{acc.email}</span>
+                      </span>
+                      <span className="row-sub staff-row-role">
+                        {acc.role === "admin" ? "Admin · All branches" : `Front desk · ${acc.branchName ?? "No branch"}`}
+                      </span>
+                      <span className="staff-row-status">
+                        {acc.isActive ? null : <StatusMark tone="quiet">Disabled</StatusMark>}
+                      </span>
+                      <span className="staff-row-actions">
+                        {acc.id !== user.id ? (
+                          <OverflowMenu
+                            label={`More for ${acc.fullName}`}
+                            items={[
+                              { label: "Reset password", onSelect: () => setResetTarget(acc) },
+                              acc.isActive
+                                ? {
+                                    label: "Disable",
+                                    onSelect: () => handleToggleStaff(acc),
+                                    disabled: busy,
+                                    confirm: { question: `Disable ${acc.fullName}? They can't sign in until enabled.`, action: "Disable" },
+                                  }
+                                : { label: "Enable", onSelect: () => handleToggleStaff(acc), disabled: busy },
+                            ]}
+                          />
+                        ) : null}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
               </section>
             </>
           )}
@@ -1918,100 +1929,157 @@ export function GymApp({
         </Dialog>
       )}
 
-      {drawerDetail && (
+      {drawerDetail && (() => {
+        const d = drawerDetail.snapshot;
+        const mark = memberMark(d);
+        const renewFirst = needsRenewal(d);
+        const startRenew = () => {
+          setRenewTarget(d);
+          setRenewPlan(d.planType);
+        };
+        return (
         <Dialog
-          title={drawerDetail.snapshot.fullName}
-          subtitle={`${drawerDetail.snapshot.memberCode} · ${drawerDetail.snapshot.branchName}`}
+          title={d.fullName}
+          subtitle={d.memberCode}
           onClose={() => setDrawerDetail(null)}
           layerClassName="drawer-layer"
+          className="member-drawer"
           backdropStyle={{ placeItems: "stretch", justifyItems: "end", padding: 0 }}
           boxStyle={{ width: "min(480px, 100vw)", maxHeight: "100dvh", height: "100dvh", borderRadius: 0 }}
         >
+            <p className="drawer-state">
+              {mark ? <StatusMark tone={mark.tone}>{mark.text}</StatusMark> : <span>{memberStateSentence(d)}</span>}
+            </p>
 
-            <div className="row-btns">
-              <span className={`pill-tag is-${stateTone(drawerDetail.snapshot.state)}`}>
-                {stateLabel(drawerDetail.snapshot.state)} · {formatDaysBadge(drawerDetail.snapshot.daysRemaining)}
-              </span>
-              <span className="pill-tag">{drawerDetail.snapshot.planType}</span>
+            <dl className="drawer-facts">
+              <div><dt>Plan</dt><dd>{d.planType === "annual" ? "Annual" : "Monthly"}</dd></div>
+              <div><dt>Ends</dt><dd className="tabular">{shortDay(d.expiresOn, todayDateStr)}</dd></div>
+              <div><dt>Last visit</dt><dd className="tabular">{lastVisitLabel(d, todayDateStr)}</dd></div>
+              <div><dt>Visits</dt><dd className="tabular">{d.totalCheckins}</dd></div>
+              <div><dt>Phone</dt><dd className="tabular">{d.phone || "None"}</dd></div>
+              <div><dt>Email</dt><dd className="drawer-email">{d.email || "None"}</dd></div>
+              <div><dt>Branch</dt><dd>{d.branchName}</dd></div>
+              <div><dt>Joined</dt><dd className="tabular">{shortDay(d.joinedOn, todayDateStr)}</dd></div>
+              <div className="pin-row">
+                <dt>Check-in PIN</dt>
+                <dd>
+                  {pinConfirm ? (
+                    <span className="pin-confirm">
+                      <span className="row-sub">This replaces the old PIN.</span>
+                      <button
+                        type="button"
+                        className="btn btn-primary btn-sm"
+                        disabled={pinBusy}
+                        onClick={() => handleIssuePin(d)}
+                        data-autofocus
+                      >
+                        {pinBusy ? "Issuing" : "Issue PIN"}
+                      </button>
+                      <button type="button" className="btn btn-ghost btn-sm" onClick={() => setPinConfirm(false)}>
+                        Cancel
+                      </button>
+                    </span>
+                  ) : (
+                    <span className="row-sub">Used at the kiosk with the member code</span>
+                  )}
+                </dd>
+              </div>
+            </dl>
+
+            <section className="drawer-section">
+              <h3>Membership cycles</h3>
+              <ul className="quiet-list">
+                {drawerDetail.cycles.map((c) => (
+                  <li key={c.id}>
+                    <span>
+                      {c.is_renewal ? "Renewal" : "Registration"}, {c.plan_type === "annual" ? "annual" : "monthly"}
+                    </span>
+                    <span className="tabular muted">
+                      {shortDay(c.starts_on, todayDateStr)} to {shortDay(c.expires_on, todayDateStr)}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            </section>
+
+            <section className="drawer-section">
+              <h3>Recent visits</h3>
+              {drawerDetail.attendance.length === 0 ? (
+                <p className="row-sub">No visits yet.</p>
+              ) : (
+                <ul className="quiet-list">
+                  {drawerDetail.attendance.slice(0, 8).map((a) => (
+                    <li key={a.id}>
+                      <span className="tabular">
+                        {shortDay(a.checked_in_at, todayDateStr)} {a.checked_in_at.slice(11, 16)}
+                      </span>
+                      {branchId === null && <span className="muted">{a.branch_name}</span>}
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </section>
+
+            {drawerDetail.notifications.length > 0 && (
+              <section className="drawer-section">
+                <h3>Reminders sent</h3>
+                <ul className="quiet-list">
+                  {drawerDetail.notifications.slice(0, 6).map((n) => (
+                    <li key={n.id}>
+                      <span>
+                        {n.trigger_type === "inactive_30d"
+                          ? "Win-back"
+                          : n.trigger_type === "expiry_0d"
+                          ? "Ends today"
+                          : n.trigger_type === "expiry_3d"
+                          ? "Ends in 3 days"
+                          : n.trigger_type === "expiry_7d"
+                          ? "Ends in 7 days"
+                          : n.trigger_type}
+                        {n.delivery_status === "failed" ? ", failed" : ""}
+                      </span>
+                      <span className="tabular muted">{shortDay(n.dispatched_at, todayDateStr)}</span>
+                    </li>
+                  ))}
+                </ul>
+              </section>
+            )}
+
+            <div className="drawer-actions">
               <button
                 type="button"
-                className="btn btn-primary btn-sm"
-                onClick={() => {
-                  setRenewTarget(drawerDetail.snapshot);
-                  setRenewPlan(drawerDetail.snapshot.planType);
-                }}
+                className="btn btn-primary"
+                disabled={busy}
+                onClick={renewFirst ? startRenew : () => quickCheckinCode(d.memberCode)}
               >
-                Renew
+                {renewFirst ? "Renew" : "Check in"}
               </button>
-            </div>
-
-            <div className="pin-row">
-              <div className="pin-row-text">
-                <h3 style={{ fontSize: 13, fontWeight: 600 }}>Check-in PIN</h3>
-                <p className="row-sub">
-                  {pinConfirm ? "This replaces the old PIN. Continue?" : "Used at the gym kiosk with the member code."}
-                </p>
-              </div>
-              {pinConfirm ? (
-                <div className="row-btns">
-                  <button
-                    type="button"
-                    className="btn btn-primary btn-sm"
-                    disabled={pinBusy}
-                    onClick={() => handleIssuePin(drawerDetail.snapshot)}
-                  >
-                    {pinBusy ? "Issuing" : "Issue PIN"}
-                  </button>
-                  <button type="button" className="btn btn-ghost btn-sm" onClick={() => setPinConfirm(false)}>
-                    Cancel
-                  </button>
-                </div>
-              ) : (
-                <button type="button" className="btn btn-secondary btn-sm" onClick={() => setPinConfirm(true)}>
-                  Issue new PIN
-                </button>
-              )}
-            </div>
-
-            <div>
-              <h3 style={{ fontSize: 13, fontWeight: 600, marginBottom: 8 }}>Membership cycles</h3>
-              <div className="row-list">
-                {drawerDetail.cycles.map((c) => (
-                  <div key={c.id} className="row-item">
-                    <div>
-                      <div className="row-title">
-                        {c.is_renewal ? "Renewal" : "Registration"} · {c.plan_type}
-                      </div>
-                      <div className="row-sub tabular">
-                        {formatShortDate(c.starts_on)} → {formatShortDate(c.expires_on)}
-                      </div>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            </div>
-
-            <div>
-              <h3 style={{ fontSize: 13, fontWeight: 600, marginBottom: 8 }}>
-                Recent attendance ({plural(drawerDetail.snapshot.totalCheckins, "visit")})
-              </h3>
-              <div className="row-list">
-                {drawerDetail.attendance.length === 0 ? (
-                  <p className="row-sub">No visits yet.</p>
-                ) : (
-                  drawerDetail.attendance.slice(0, 8).map((a) => (
-                    <div key={a.id} className="row-item">
-                      <span className="tabular" style={{ fontSize: 13 }}>
-                        {a.checked_in_at}
-                      </span>
-                      <span className="pill-tag">{a.branch_name}</span>
-                    </div>
-                  ))
-                )}
-              </div>
+              <button type="button" className="btn btn-secondary" onClick={() => openEditModal(d)}>
+                Edit
+              </button>
+              <OverflowMenu
+                label={`More for ${d.fullName}`}
+                items={[
+                  renewFirst
+                    ? { label: "Check in", onSelect: () => quickCheckinCode(d.memberCode), disabled: busy }
+                    : { label: "Renew", onSelect: startRenew },
+                  { label: "Issue new PIN", onSelect: () => setPinConfirm(true) },
+                  ...(user.role === "admin"
+                    ? [
+                        {
+                          label: "Delete",
+                          danger: true,
+                          onSelect: () => handleDeleteMember(d),
+                          confirm: { question: `Delete ${d.fullName} and their history?`, action: "Delete" },
+                        },
+                      ]
+                    : []),
+                ]}
+              />
             </div>
         </Dialog>
-      )}
+        );
+      })()}
 
       {renewTarget && (
         <Dialog title={`Renew · ${renewTarget.fullName}`} onClose={() => setRenewTarget(null)}>
@@ -2566,7 +2634,7 @@ function KioskSection({
             </select>
           </div>
         ) : (
-          <span className="pill-tag">{user.branchName ?? "Your branch"}</span>
+          <span className="row-sub">{user.branchName ?? "Your branch"}</span>
         )}
         <button type="button" className="btn btn-primary btn-sm" onClick={enroll} disabled={enrolling}>
           {enrolling ? "Setting up" : "Set up this device as the check-in kiosk"}
@@ -2590,7 +2658,7 @@ function KioskSection({
               </button>
             </div>
           ) : (
-            <button type="button" className="btn btn-secondary btn-sm" onClick={() => setConfirmSignOut(true)}>
+            <button type="button" className="btn btn-ghost btn-sm" onClick={() => setConfirmSignOut(true)}>
               Sign out all kiosks
             </button>
           )}
@@ -2616,6 +2684,61 @@ function timeAgo(manilaStamp: string, now: number = Date.now()): string {
 
 function planLabel(plan: "monthly" | "annual"): string {
   return plan === "annual" ? "Annual" : "Monthly";
+}
+
+/** The one thing staff at the door should know about a visitor, or nothing when the membership is fine. */
+function doorMark(snap: MemberSnapshot | undefined): ReactNode {
+  if (!snap) return null;
+  const days = snap.daysRemaining;
+  if (snap.state === "expired") {
+    const ago = Math.abs(days);
+    return <StatusMark tone="act">{ago <= 1 ? "Expired yesterday" : `Expired ${ago} days ago`}</StatusMark>;
+  }
+  if (snap.state === "expires_today") return <StatusMark tone="act">Ends today</StatusMark>;
+  if (snap.state === "expiring_3d" || snap.state === "expiring_7d") {
+    return <StatusMark tone="watch">{days === 1 ? "Ends tomorrow" : `Ends in ${days} days`}</StatusMark>;
+  }
+  return null;
+}
+
+/** "Dec 17, 09:05" from a Manila "YYYY-MM-DD HH:MM:SS" stamp; the year only when it is not this year. */
+function shortStamp(stamp: string): string {
+  const [y, m, d] = stamp.slice(0, 10).split("-").map(Number);
+  if (!y || !m || !d) return stamp;
+  const month = new Intl.DateTimeFormat("en-US", { month: "short", timeZone: "UTC" }).format(new Date(Date.UTC(y, m - 1, d)));
+  const year = y === new Date().getFullYear() ? "" : ` ${y}`;
+  const time = stamp.slice(11, 16);
+  return `${month} ${d}${year}${time ? `, ${time}` : ""}`;
+}
+
+const REMINDER_LABELS: Record<TriggerType, string> = {
+  expiry_7d: "Ends in 7 days",
+  expiry_3d: "Ends in 3 days",
+  expiry_0d: "Ends today",
+  inactive_30d: "Away 30 days",
+};
+
+function reminderLabel(trigger: TriggerType): string {
+  return REMINDER_LABELS[trigger] ?? trigger;
+}
+
+/** Normal live delivery shows nothing; only the exceptions get words. */
+function deliveryMark(status: string, emailLive: boolean): ReactNode {
+  if (status === "sent_live") return null;
+  if (status === "failed") return <StatusMark tone="act">Failed</StatusMark>;
+  // While email is off every row is a preview; the header already says so.
+  if (status === "preview_outbox") return emailLive ? <StatusMark tone="quiet">Preview only</StatusMark> : null;
+  return <StatusMark tone="quiet">{status.replace(/_/g, " ")}</StatusMark>;
+}
+
+/** "Waiting 2 days" once a sign-up has sat for more than a day, else null. */
+function waitingMark(createdAt: string, now: number): ReactNode {
+  const then = Date.parse(`${createdAt.replace(" ", "T")}+08:00`);
+  if (Number.isNaN(then)) return null;
+  const hours = (now - then) / 3_600_000;
+  if (hours <= 24) return null;
+  const days = Math.max(1, Math.floor(hours / 24));
+  return <StatusMark tone="watch">{days === 1 ? "Waiting 1 day" : `Waiting ${days} days`}</StatusMark>;
 }
 
 function SignupPhoto({ request, size }: { request: SignupRequest; size: "thumb" | "large" }) {
@@ -2720,12 +2843,15 @@ function SignupQueue({
                   <span className="row-sub signup-row-contact">
                     {[r.phone, r.email].filter(Boolean).join(" · ") || "No contact given"}
                   </span>
-                  <span className="signup-row-meta">
-                    <span className={`pill-tag${r.status === "reviewing" ? " is-warn" : ""}`}>
-                      {r.status === "reviewing" ? "In review" : "New"}
+                  <span className="signup-row-meta row-sub">
+                    <span>
+                      {planLabel(r.planInterest)}
+                      {showBranch ? ` · ${r.branchName}` : ""}
+                      {r.status === "reviewing"
+                        ? ` · In review${r.handledByName ? ` by ${r.handledByName}` : ""}`
+                        : ""}
                     </span>
-                    <span className="pill-tag">{planLabel(r.planInterest)}</span>
-                    {showBranch && <span className="pill-tag">{r.branchName}</span>}
+                    {waitingMark(r.createdAt, now)}
                   </span>
                 </span>
                 <span className="signup-row-age tabular">
@@ -2763,11 +2889,7 @@ function SignupQueue({
                     <button type="button" className="btn btn-ghost btn-sm" onClick={() => onOpenMember(r.memberId!)}>
                       View member
                     </button>
-                  ) : (
-                    <span className={`pill-tag${r.status === "declined" ? "" : " is-ok"}`}>
-                      {r.status === "approved" ? "Approved" : "Declined"}
-                    </span>
-                  )}
+                  ) : null}
                 </li>
               ))}
             </ul>

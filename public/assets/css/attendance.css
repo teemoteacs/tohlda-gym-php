@@ -1,112 +1,81 @@
-.att-stats {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 12px;
-  margin-bottom: 16px;
-}
+/* Attendance tab: a calm log of today's visits. Only expired or ending memberships get a mark. */
 
-.att-stat {
+.attlog-head {
   display: flex;
-  flex-direction: column;
-  gap: 4px;
-  min-width: 0;
-  padding: 16px 20px;
-  border: 1px solid var(--line);
-  border-radius: var(--radius-md);
-  background: var(--surface-grad);
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 12px;
 }
 
-.att-stat-label {
-  font-size: 13px;
-  color: var(--text-subtle);
-}
+.attlog-head > div { min-width: 0; }
 
-.att-stat-value {
-  font-size: 32px;
-  line-height: 40px;
-  font-weight: 700;
-  letter-spacing: -0.02em;
-  font-variant-numeric: tabular-nums;
-  overflow-wrap: anywhere;
-}
+.attlog-title { font-size: 16px; font-weight: 600; }
 
-.att-stat-sub {
-  font-size: 13px;
-  color: var(--text-muted);
-  font-variant-numeric: tabular-nums;
-}
+.attlog-empty { padding: 20px 0 8px; }
 
-.att-arrivals {
-  margin-bottom: 16px;
-}
-
-.att-list {
+.attlog-list {
   list-style: none;
   margin: 0;
   padding: 0;
 }
 
-.att-row {
+.attlog-row {
   display: grid;
-  grid-template-columns: 88px minmax(0, 1fr) auto;
+  grid-template-columns: 52px minmax(0, 1fr) auto;
   align-items: center;
-  gap: 16px;
-  padding: 12px 0;
+  gap: 12px;
+  padding: 10px 0;
   border-top: 1px solid var(--line);
 }
 
-.att-time {
-  font-weight: 600;
+.attlog-row:first-child { border-top: 0; }
+
+.attlog-time {
+  color: var(--text-subtle);
+  font-size: 13px;
   font-variant-numeric: tabular-nums;
-  white-space: nowrap;
 }
 
-.att-who {
+.attlog-who {
   display: flex;
-  flex-wrap: wrap;
   align-items: baseline;
-  gap: 4px 12px;
+  flex-wrap: wrap;
+  gap: 4px 10px;
   min-width: 0;
 }
 
-.att-charts {
-  display: grid;
-  grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
-  gap: 16px;
+.attlog-who .row-sub { font-variant-numeric: tabular-nums; }
+
+.attlog-name {
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--text);
+  font: inherit;
+  font-weight: 560;
+  text-align: left;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+  border-radius: var(--radius-sm);
 }
 
-@media (max-width: 1100px) {
-  .att-charts {
-    grid-template-columns: minmax(0, 1fr);
-  }
+.attlog-name:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
 }
 
-@media (max-width: 640px) {
-  .att-stats {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 8px;
-  }
+.attlog-mark { justify-self: end; min-width: 0; }
 
-  .att-stat:first-child {
-    grid-column: 1 / -1;
-  }
+@media (hover: hover) and (pointer: fine) {
+  .attlog-name:hover { text-decoration: underline; text-underline-offset: 3px; }
+}
 
-  .att-stat {
-    padding: 12px 16px;
+@media (max-width: 560px) {
+  .attlog-row {
+    grid-template-columns: 44px minmax(0, 1fr);
   }
-
-  .att-stat-value {
-    font-size: 24px;
-    line-height: 32px;
-  }
-
-  .att-row {
-    grid-template-columns: 72px minmax(0, 1fr) auto;
-    gap: 12px;
-  }
-
-  .att-who {
-    flex-direction: column;
-    gap: 0;
-  }
+  .attlog-mark { grid-column: 2; justify-self: start; }
+  .attlog-mark:empty { display: none; }
 }
