@@ -640,3 +640,203 @@ dialog.modal-form .modal-foot {
     padding-right: 16px;
   }
 }
+
+/* Staff dialogs: member PIN, account, passwords, kiosk setup */
+.dialog-layer {
+  z-index: 70;
+}
+
+.dialog-foot {
+  flex-direction: row;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.field-hint {
+  font-size: 12px;
+  color: var(--text-subtle);
+}
+
+.form-error {
+  margin: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--danger);
+  border-radius: var(--radius-sm);
+  font-size: 13px;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+
+.form-error.is-full {
+  grid-column: 1 / -1;
+}
+
+.pin-card {
+  display: grid;
+  gap: 4px;
+  padding: 20px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-md);
+  text-align: center;
+  min-width: 0;
+}
+
+.pin-member {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.pin-code {
+  margin: 0;
+  font-size: 13px;
+  color: var(--text-muted);
+}
+
+.pin-value {
+  margin: 8px 0 0;
+  font-size: clamp(40px, 12vw, 56px);
+  font-weight: 600;
+  letter-spacing: 0.12em;
+  line-height: 1.1;
+  font-variant-numeric: tabular-nums;
+  user-select: all;
+}
+
+.pin-print-hint {
+  display: none;
+}
+
+.pin-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.pin-actions .btn-primary {
+  min-width: 112px;
+}
+
+.pin-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  padding: 12px 0;
+  border-top: 1px solid var(--line);
+  border-bottom: 1px solid var(--line);
+}
+
+.pin-row-text {
+  min-width: 0;
+  flex: 1 1 180px;
+  display: grid;
+  gap: 2px;
+}
+
+.account-meta {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.account-dialog .kiosk-setup {
+  padding-top: 16px;
+  border-top: 1px solid var(--line);
+}
+
+.kiosk-setup {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+}
+
+.kiosk-setup-title {
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.kiosk-setup-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 8px 12px;
+  min-width: 0;
+}
+
+.kiosk-setup-row .form-field {
+  flex: 1 1 200px;
+  min-width: 0;
+  max-width: 320px;
+}
+
+.kiosk-setup-row .btn {
+  max-width: 100%;
+  white-space: normal;
+  text-align: center;
+}
+
+.inline-confirm {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  color: var(--text-muted);
+  min-width: 0;
+}
+
+.staff-actions {
+  flex-wrap: nowrap;
+}
+
+@media (max-width: 560px) {
+  .staff-actions {
+    flex-wrap: wrap;
+  }
+
+  .pin-actions .btn {
+    flex: 1 1 auto;
+  }
+}
+
+@media print {
+  body.is-printing-pin * {
+    visibility: hidden;
+  }
+
+  body.is-printing-pin #pin-print-card,
+  body.is-printing-pin #pin-print-card * {
+    visibility: visible;
+  }
+
+  body.is-printing-pin #pin-print-card {
+    position: fixed;
+    top: 0;
+    left: 0;
+    width: 80mm;
+    border: 1px solid #000;
+    color: #000;
+    background: #fff;
+  }
+
+  body.is-printing-pin .pin-print-hint {
+    display: block;
+    margin: 8px 0 0;
+    font-size: 11px;
+  }
+}
+
+@media (max-width: 560px) {
+  .panel-card > .branch-bar {
+    flex-wrap: wrap;
+  }
+
+  .panel-card > .branch-bar > .row-btns {
+    flex-shrink: 1;
+    min-width: 0;
+  }
+}

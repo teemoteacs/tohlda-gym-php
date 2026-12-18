@@ -1,7 +1,7 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import { useEffect, useId, useMemo, useRef, useState, type FormEvent, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
 import {
   type Branch,
   type DispatchLog,
@@ -29,6 +29,12 @@ interface NoticeState {
   type: "success" | "info" | "error";
   message: string;
   member?: MemberSnapshot;
+}
+
+interface PinReveal {
+  fullName: string;
+  memberCode: string;
+  pin: string;
 }
 
 interface MemberDetailData {
@@ -99,6 +105,12 @@ export function GymApp({
   const [renewPlan, setRenewPlan] = useState<PlanType>("monthly");
   const [editTarget, setEditTarget] = useState<MemberSnapshot | null>(null);
   const [drawerDetail, setDrawerDetail] = useState<MemberDetailData | null>(null);
+  const [pinReveal, setPinReveal] = useState<PinReveal | null>(null);
+  const [pinConfirm, setPinConfirm] = useState(false);
+  const [pinBusy, setPinBusy] = useState(false);
+  const [showAccount, setShowAccount] = useState(false);
+  const [showPassword, setShowPassword] = useState(false);
+  const [resetTarget, setResetTarget] = useState<StaffAccount | null>(null);
 
   const [regForm, setRegForm] = useState({
     branchId: initialBranchId ?? initialBranches[0]?.id ?? 1,
@@ -153,21 +165,54 @@ export function GymApp({
     return () => window.removeEventListener("keydown", onKey);
   }, []);
 
-  async function refreshAll(targetBranchId: number | null = branchId) {
-    const q = targetBranchId === null ? "all" : String(targetBranchId);
-    const res = await fetch(`/api/dashboard?branch=${encodeURIComponent(q)}`, { cache: "no-store" });
+  /**
+   * Fetch wrapper that never throws: network and parse failures come back as
+   * { res.ok: false, data.error }, and a 401 sends the browser to /login.
+   */
+  async function api<T extends { error?: string }>(
+    url: string,
+    init?: RequestInit,
+  ): Promise<{ res: { ok: boolean; status: number }; data: T }> {
+    let res: Response;
+    try {
+      res = await fetch(url, init);
+    } catch {
+      return {
+        res: { ok: false, status: 0 },
+        data: { error: "Could not reach the server. Check the connection and try again." } as T,
+      };
+    }
     if (res.status === 401) {
       router.push("/login");
-      return;
+      router.refresh();
+      return { res: { ok: false, status: 401 }, data: { error: "Your session ended. Sign in again." } as T };
     }
-    if (!res.ok) return;
-    const data = (await res.json()) as {
+    let data: T;
+    try {
+      data = (await res.json()) as T;
+    } catch {
+      data = {} as T;
+    }
+    if (!res.ok && !data.error) {
+      data = { ...data, error: `Something went wrong (${res.status}). Try again.` };
+    }
+    return { res: { ok: res.ok, status: res.status }, data };
+  }
+
+  async function refreshAll(targetBranchId: number | null = branchId) {
+    const q = targetBranchId === null ? "all" : String(targetBranchId);
+    const { res, data } = await api<{
+      error?: string;
       activeBranchId: number | null;
       branches: Branch[];
       dashboard: DashboardPayload;
       templates: MessageTemplate[];
       dispatches: DispatchLog[];
-    };
+    }>(`/api/dashboard?branch=${encodeURIComponent(q)}`, { cache: "no-store" });
+    if (!res.ok) {
+      if (res.status !== 401) setNotice({ type: "error", message: data.error || "Could not refresh the dashboard." });
+      return;
+    }
     setBranchId(data.activeBranchId);
     setBranches(data.branches);
     setDashboard(data.dashboard);
@@ -175,9 +220,11 @@ export function GymApp({
     setDispatches(data.dispatches);
 
     if (user.role === "admin") {
-      const sRes = await fetch("/api/staff", { cache: "no-store" });
+      const { res: sRes, data: sData } = await api<{ error?: string; staff: StaffAccount[]; branches: Branch[] }>(
+        "/api/staff",
+        { cache: "no-store" },
+      );
       if (sRes.ok) {
-        const sData = (await sRes.json()) as { staff: StaffAccount[]; branches: Branch[] };
         setStaff(sData.staff);
         setBranches(sData.branches);
       }
@@ -194,7 +241,7 @@ export function GymApp({
   }
 
   async function handleLogout() {
-    await fetch("/api/auth/logout", { method: "POST" });
+    await api("/api/auth/logout", { method: "POST" });
     router.push("/login");
     router.refresh();
   }
@@ -204,16 +251,13 @@ export function GymApp({
     if (!checkinQuery.trim()) return;
     setBusy(true);
     try {
-      const res = await fetch("/api/checkin", {
+      const { res, data } = await api<{ error?: string;
+        duplicate?: boolean;
+        member?: MemberSnapshot; }>("/api/checkin", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ query: checkinQuery, branchId }),
       });
-      const data = (await res.json()) as {
-        error?: string;
-        duplicate?: boolean;
-        member?: MemberSnapshot;
-      };
       if (!res.ok || !data.member) {
         setNotice({ type: "error", message: data.error || "Check-in failed." });
       } else if (data.duplicate) {
@@ -242,16 +286,13 @@ export function GymApp({
   async function quickCheckinCode(code: string) {
     setBusy(true);
     try {
-      const res = await fetch("/api/checkin", {
+      const { res, data } = await api<{ error?: string;
+        duplicate?: boolean;
+        member?: MemberSnapshot; }>("/api/checkin", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ query: code, branchId }),
       });
-      const data = (await res.json()) as {
-        error?: string;
-        duplicate?: boolean;
-        member?: MemberSnapshot;
-      };
       if (!res.ok || !data.member) {
         setNotice({ type: "error", message: data.error || "Check-in failed." });
       } else if (data.duplicate) {
@@ -277,12 +318,11 @@ export function GymApp({
     e.preventDefault();
     setBusy(true);
     try {
-      const res = await fetch("/api/members", {
+      const { res, data } = await api<{ error?: string; member?: MemberSnapshot; pin?: string }>("/api/members", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(regForm),
       });
-      const data = (await res.json()) as { error?: string; member?: MemberSnapshot };
       if (!res.ok || !data.member) {
         setNotice({ type: "error", message: data.error || "Could not add member." });
         return;
@@ -302,6 +342,9 @@ export function GymApp({
         message: `${data.member.fullName} (${data.member.memberCode}) added to ${data.member.branchName}.`,
         member: data.member,
       });
+      if (data.pin) {
+        setPinReveal({ fullName: data.member.fullName, memberCode: data.member.memberCode, pin: data.pin });
+      }
       await refreshAll();
     } finally {
       setBusy(false);
@@ -313,12 +356,11 @@ export function GymApp({
     if (!renewTarget) return;
     setBusy(true);
     try {
-      const res = await fetch(`/api/members/${renewTarget.id}/renew`, {
+      const { res, data } = await api<{ error?: string; member?: MemberSnapshot; newExpiry?: string }>(`/api/members/${renewTarget.id}/renew`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ planType: renewPlan }),
       });
-      const data = (await res.json()) as { error?: string; member?: MemberSnapshot; newExpiry?: string };
       if (!res.ok || !data.member) {
         setNotice({ type: "error", message: data.error || "Renewal failed." });
         return;
@@ -354,12 +396,11 @@ export function GymApp({
     if (!editTarget) return;
     setBusy(true);
     try {
-      const res = await fetch(`/api/members/${editTarget.id}`, {
+      const { res, data } = await api<{ error?: string; member?: MemberSnapshot }>(`/api/members/${editTarget.id}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(editForm),
       });
-      const data = (await res.json()) as { error?: string; member?: MemberSnapshot };
       if (!res.ok || !data.member) {
         setNotice({ type: "error", message: data.error || "Update failed." });
         return;
@@ -376,9 +417,8 @@ export function GymApp({
     if (!window.confirm(`Delete ${m.fullName} (${m.memberCode}) and their check-in history?`)) return;
     setBusy(true);
     try {
-      const res = await fetch(`/api/members/${m.id}`, { method: "DELETE" });
+      const { res, data } = await api<{ error?: string }>(`/api/members/${m.id}`, { method: "DELETE" });
       if (!res.ok) {
-        const data = (await res.json()) as { error?: string };
         setNotice({ type: "error", message: data.error || "Delete failed." });
         return;
       }
@@ -391,24 +431,26 @@ export function GymApp({
   }
 
   async function openDrawer(memberId: number) {
-    const res = await fetch(`/api/members/${memberId}`, { cache: "no-store" });
-    if (!res.ok) return;
-    const data = (await res.json()) as MemberDetailData;
+    const { res, data } = await api<MemberDetailData & { error?: string }>(`/api/members/${memberId}`, {
+      cache: "no-store",
+    });
+    if (!res.ok) {
+      if (res.status !== 401) setNotice({ type: "error", message: data.error || "Could not open this member." });
+      return;
+    }
+    setPinConfirm(false);
     setDrawerDetail(data);
   }
 
   async function handleRunReminders() {
     setBusy(true);
     try {
-      const res = await fetch("/api/reminders", {
+      const { res, data } = await api<{ error?: string;
+        summary?: { evaluatedMembers: number; dispatched: number; skippedAlreadySent: number }; }>("/api/reminders", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ mode: "automated", branchId }),
       });
-      const data = (await res.json()) as {
-        error?: string;
-        summary?: { evaluatedMembers: number; dispatched: number; skippedAlreadySent: number };
-      };
       if (!res.ok || !data.summary) {
         setNotice({ type: "error", message: data.error || "Reminder check failed." });
         return;
@@ -426,12 +468,11 @@ export function GymApp({
   async function handleManualReminder(member: MemberSnapshot, triggerType: TriggerType) {
     setBusy(true);
     try {
-      const res = await fetch("/api/reminders", {
+      const { res, data } = await api<{ error?: string; live?: boolean }>("/api/reminders", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ mode: "manual", memberId: member.id, triggerType }),
       });
-      const data = (await res.json()) as { error?: string; live?: boolean };
       if (!res.ok) {
         setNotice({ type: "error", message: data.error || "Could not send reminder." });
         return;
@@ -451,13 +492,12 @@ export function GymApp({
   async function handleSaveTemplate(tpl: MessageTemplate) {
     setBusy(true);
     try {
-      const res = await fetch("/api/reminders", {
+      const { res, data } = await api<{ error?: string }>("/api/reminders", {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(tpl),
       });
       if (!res.ok) {
-        const data = (await res.json()) as { error?: string };
         setNotice({ type: "error", message: data.error || "Could not save template." });
         return;
       }
@@ -472,12 +512,11 @@ export function GymApp({
     e.preventDefault();
     setBusy(true);
     try {
-      const res = await fetch("/api/staff", {
+      const { res, data } = await api<{ error?: string }>("/api/staff", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ kind: "staff", ...staffForm }),
       });
-      const data = (await res.json()) as { error?: string };
       if (!res.ok) {
         setNotice({ type: "error", message: data.error || "Could not create staff account." });
         return;
@@ -499,12 +538,11 @@ export function GymApp({
   async function handleToggleStaff(account: StaffAccount) {
     setBusy(true);
     try {
-      const res = await fetch("/api/staff", {
+      const { res, data } = await api<{ error?: string }>("/api/staff", {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ id: account.id, isActive: !account.isActive }),
       });
-      const data = (await res.json()) as { error?: string };
       if (!res.ok) {
         setNotice({ type: "error", message: data.error || "Update failed." });
         return;
@@ -522,19 +560,36 @@ export function GymApp({
   async function handleRenameBranch(b: Branch) {
     setBusy(true);
     try {
-      const res = await fetch("/api/staff", {
+      const { res, data } = await api<{ error?: string }>("/api/staff", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ kind: "branch", id: b.id, name: b.name, address: b.address }),
       });
       if (!res.ok) {
-        setNotice({ type: "error", message: "Could not update branch." });
+        setNotice({ type: "error", message: data.error || "Could not update branch." });
         return;
       }
       setNotice({ type: "success", message: `Updated ${b.name}.` });
       await refreshAll();
     } finally {
       setBusy(false);
+    }
+  }
+
+  async function handleIssuePin(member: MemberSnapshot) {
+    setPinBusy(true);
+    try {
+      const { res, data } = await api<{ error?: string; pin?: string }>(`/api/members/${member.id}/pin`, {
+        method: "POST",
+      });
+      if (!res.ok || !data.pin) {
+        setNotice({ type: "error", message: data.error || "Could not issue a new PIN." });
+        return;
+      }
+      setPinConfirm(false);
+      setPinReveal({ fullName: member.fullName, memberCode: member.memberCode, pin: data.pin });
+    } finally {
+      setPinBusy(false);
     }
   }
 
@@ -643,6 +698,15 @@ export function GymApp({
               {user.role === "admin" ? "Admin · All Branches" : `Front-Desk · ${user.branchName ?? "Branch"}`}
             </span>
           </div>
+          <button
+            type="button"
+            className="theme-toggle"
+            style={{ marginTop: 0 }}
+            onClick={() => setShowAccount(true)}
+            aria-haspopup="dialog"
+          >
+            <span>Account</span>
+          </button>
           <button type="button" className="theme-toggle" style={{ marginTop: 0 }} onClick={toggleTheme}>
             <span>{theme === "dark" ? "Light mode" : "Dark mode"}</span>
           </button>
@@ -1380,6 +1444,10 @@ export function GymApp({
                 </div>
               </section>
 
+              <section className="panel-card">
+                <KioskSection api={api} user={user} branches={branches} onNotice={setNotice} />
+              </section>
+
               <section className="branch-grid">
                 <div className="panel-card">
                   <h2 style={{ fontSize: 15, fontWeight: 600, marginBottom: 12 }}>Gym Branches (2 locations)</h2>
@@ -1525,15 +1593,26 @@ export function GymApp({
                             </span>
                           </td>
                           <td>
-                            {acc.id !== user.id && (
-                              <button
-                                type="button"
-                                className="btn btn-secondary btn-sm"
-                                disabled={busy}
-                                onClick={() => handleToggleStaff(acc)}
-                              >
-                                {acc.isActive ? "Disable" : "Enable"}
-                              </button>
+                            {acc.id !== user.id ? (
+                              <div className="row-btns staff-actions">
+                                <button
+                                  type="button"
+                                  className="btn btn-secondary btn-sm"
+                                  disabled={busy}
+                                  onClick={() => handleToggleStaff(acc)}
+                                >
+                                  {acc.isActive ? "Disable" : "Enable"}
+                                </button>
+                                <button
+                                  type="button"
+                                  className="btn btn-ghost btn-sm"
+                                  onClick={() => setResetTarget(acc)}
+                                >
+                                  Reset password
+                                </button>
+                              </div>
+                            ) : (
+                              <span className="row-sub">You</span>
                             )}
                           </td>
                         </tr>
@@ -1786,6 +1865,34 @@ export function GymApp({
               </button>
             </div>
 
+            <div className="pin-row">
+              <div className="pin-row-text">
+                <h3 style={{ fontSize: 13, fontWeight: 600 }}>Check-in PIN</h3>
+                <p className="row-sub">
+                  {pinConfirm ? "This replaces the old PIN. Continue?" : "Used at the gym kiosk with the member code."}
+                </p>
+              </div>
+              {pinConfirm ? (
+                <div className="row-btns">
+                  <button
+                    type="button"
+                    className="btn btn-primary btn-sm"
+                    disabled={pinBusy}
+                    onClick={() => handleIssuePin(drawerDetail.snapshot)}
+                  >
+                    {pinBusy ? "Issuing" : "Issue PIN"}
+                  </button>
+                  <button type="button" className="btn btn-ghost btn-sm" onClick={() => setPinConfirm(false)}>
+                    Cancel
+                  </button>
+                </div>
+              ) : (
+                <button type="button" className="btn btn-secondary btn-sm" onClick={() => setPinConfirm(true)}>
+                  Issue new PIN
+                </button>
+              )}
+            </div>
+
             <div>
               <h3 style={{ fontSize: 13, fontWeight: 600, marginBottom: 8 }}>Membership cycles</h3>
               <div className="row-list">
@@ -1824,6 +1931,526 @@ export function GymApp({
               </div>
             </div>
           </div>
+        </div>
+      )}
+
+      {showAccount && (
+        <Dialog title="Account" onClose={() => setShowAccount(false)} className="account-dialog">
+          <div className="account-meta">
+            <p className="row-title">{user.fullName}</p>
+            <p className="row-sub">
+              {user.role === "admin" ? "Admin, all branches" : `Front desk, ${user.branchName ?? "your branch"}`}
+            </p>
+          </div>
+          <div className="row-btns">
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm"
+              onClick={() => {
+                setShowAccount(false);
+                setShowPassword(true);
+              }}
+              data-autofocus
+            >
+              Change password
+            </button>
+            <button type="button" className="btn btn-ghost btn-sm" onClick={handleLogout}>
+              Sign out
+            </button>
+          </div>
+          {user.role === "admin" ? (
+            <p className="row-sub">Set up the gym kiosk from Staff &amp; Branches.</p>
+          ) : (
+            <KioskSection api={api} user={user} branches={branches} onNotice={setNotice} />
+          )}
+        </Dialog>
+      )}
+
+      {showPassword && (
+        <ChangePasswordDialog
+          api={api}
+          onClose={() => setShowPassword(false)}
+          onDone={() => {
+            setShowPassword(false);
+            setNotice({ type: "success", message: "Password changed. Use the new one next time you sign in." });
+          }}
+        />
+      )}
+
+      {resetTarget && (
+        <ResetPasswordDialog
+          api={api}
+          account={resetTarget}
+          onClose={() => setResetTarget(null)}
+          onDone={() => {
+            const name = resetTarget.fullName;
+            setResetTarget(null);
+            setNotice({ type: "success", message: `Password reset for ${name}.` });
+          }}
+        />
+      )}
+
+      {pinReveal && <PinDialog reveal={pinReveal} onClose={() => setPinReveal(null)} />}
+    </div>
+  );
+}
+
+type ApiFn = <T extends { error?: string }>(
+  url: string,
+  init?: RequestInit,
+) => Promise<{ res: { ok: boolean; status: number }; data: T }>;
+
+const dialogStack: symbol[] = [];
+
+const FOCUSABLE =
+  'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+
+/**
+ * Modal shell with a focus trap. Escape closes it without reaching the
+ * window-level shortcut handler, so a dialog opened from the drawer keeps the drawer open.
+ */
+function Dialog({
+  title,
+  onClose,
+  children,
+  className,
+}: {
+  title: string;
+  onClose: () => void;
+  children: ReactNode;
+  className?: string;
+}) {
+  const boxRef = useRef<HTMLDivElement>(null);
+  const titleId = useId();
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
+
+  useEffect(() => {
+    const token = Symbol("dialog");
+    dialogStack.push(token);
+    const isTop = () => dialogStack[dialogStack.length - 1] === token;
+    // Capture phase so Escape closes only the topmost dialog, even when focus fell to <body>.
+    function onKey(e: KeyboardEvent) {
+      if (e.key !== "Escape" || !isTop()) return;
+      e.stopImmediatePropagation();
+      onCloseRef.current();
+    }
+    function onFocusIn(e: FocusEvent) {
+      const box = boxRef.current;
+      if (isTop() && box && e.target instanceof Node && !box.contains(e.target)) box.focus();
+    }
+    window.addEventListener("keydown", onKey, true);
+    document.addEventListener("focusin", onFocusIn);
+    return () => {
+      window.removeEventListener("keydown", onKey, true);
+      document.removeEventListener("focusin", onFocusIn);
+      dialogStack.splice(dialogStack.indexOf(token), 1);
+    };
+  }, []);
+
+  useEffect(() => {
+    const previous = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    const box = boxRef.current;
+    const target =
+      box?.querySelector<HTMLElement>("[data-autofocus]") ?? box?.querySelector<HTMLElement>(FOCUSABLE) ?? box;
+    target?.focus();
+    return () => {
+      const fallback = document.getElementById("quick-checkin-input");
+      if (previous && previous.isConnected) previous.focus();
+      else fallback?.focus();
+    };
+  }, []);
+
+  function onKeyDown(e: ReactKeyboardEvent<HTMLDivElement>) {
+    if (e.key !== "Tab" || !boxRef.current) return;
+    const items = Array.from(boxRef.current.querySelectorAll<HTMLElement>(FOCUSABLE));
+    if (items.length === 0) return;
+    const first = items[0];
+    const last = items[items.length - 1];
+    if (e.shiftKey && document.activeElement === first) {
+      e.preventDefault();
+      last.focus();
+    } else if (!e.shiftKey && document.activeElement === last) {
+      e.preventDefault();
+      first.focus();
+    }
+  }
+
+  return (
+    <div className="modal-backdrop dialog-layer" onClick={onClose}>
+      <div
+        ref={boxRef}
+        className={`modal-box${className ? ` ${className}` : ""}`}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby={titleId}
+        tabIndex={-1}
+        onKeyDown={onKeyDown}
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="branch-bar">
+          <h2 id={titleId} style={{ fontSize: 17, fontWeight: 600 }}>
+            {title}
+          </h2>
+          <button type="button" className="btn btn-ghost btn-sm" onClick={onClose}>
+            Close
+          </button>
+        </div>
+        {children}
+      </div>
+    </div>
+  );
+}
+
+function PinDialog({ reveal, onClose }: { reveal: PinReveal; onClose: () => void }) {
+  const [copied, setCopied] = useState(false);
+  const [copyError, setCopyError] = useState("");
+
+  useEffect(() => {
+    if (!copied) return;
+    const t = window.setTimeout(() => setCopied(false), 2000);
+    return () => window.clearTimeout(t);
+  }, [copied]);
+
+  async function copy() {
+    setCopyError("");
+    try {
+      await navigator.clipboard.writeText(reveal.pin);
+      setCopied(true);
+    } catch {
+      setCopyError("Could not copy. Select the PIN and copy it by hand.");
+    }
+  }
+
+  function print() {
+    document.body.classList.add("is-printing-pin");
+    const done = () => {
+      document.body.classList.remove("is-printing-pin");
+      window.removeEventListener("afterprint", done);
+    };
+    window.addEventListener("afterprint", done);
+    window.print();
+  }
+
+  return (
+    <Dialog title="Member PIN" onClose={onClose} className="pin-dialog">
+      <div className="pin-card" id="pin-print-card">
+        <p className="pin-member">{reveal.fullName}</p>
+        <p className="pin-code tabular">{reveal.memberCode}</p>
+        <p className="pin-value tabular" aria-label={`PIN ${reveal.pin.split("").join(" ")}`}>
+          {reveal.pin}
+        </p>
+        <p className="pin-print-hint">Check in at the gym kiosk with your member code or phone number and this PIN.</p>
+      </div>
+      <p className="row-sub">Shown once. Give it to the member now. You can issue a new one any time.</p>
+      {copyError && (
+        <p className="form-error" role="alert">
+          {copyError}
+        </p>
+      )}
+      <div className="pin-actions">
+        <button type="button" className="btn btn-primary" onClick={copy} data-autofocus>
+          <span aria-live="polite">{copied ? "Copied" : "Copy PIN"}</span>
+        </button>
+        <button type="button" className="btn btn-secondary" onClick={print}>
+          Print
+        </button>
+        <button type="button" className="btn btn-ghost" onClick={onClose}>
+          Done
+        </button>
+      </div>
+    </Dialog>
+  );
+}
+
+function ChangePasswordDialog({
+  api,
+  onClose,
+  onDone,
+}: {
+  api: ApiFn;
+  onClose: () => void;
+  onDone: () => void;
+}) {
+  const [current, setCurrent] = useState("");
+  const [next, setNext] = useState("");
+  const [confirm, setConfirm] = useState("");
+  const [error, setError] = useState("");
+  const [saving, setSaving] = useState(false);
+
+  async function submit(e: FormEvent) {
+    e.preventDefault();
+    setError("");
+    if (next.length < 10) {
+      setError("The new password needs at least 10 characters.");
+      return;
+    }
+    if (next !== confirm) {
+      setError("The new passwords don't match.");
+      return;
+    }
+    setSaving(true);
+    try {
+      const { res, data } = await api<{ error?: string }>("/api/auth/password", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ currentPassword: current, newPassword: next }),
+      });
+      if (!res.ok) {
+        setError(data.error || "Could not change the password.");
+        return;
+      }
+      onDone();
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <Dialog title="Change password" onClose={onClose}>
+      <form className="form-2col" onSubmit={submit} noValidate>
+        <div className="form-field is-full">
+          <label htmlFor="pw-current">Current password</label>
+          <input
+            id="pw-current"
+            type="password"
+            autoComplete="current-password"
+            required
+            value={current}
+            onChange={(e) => setCurrent(e.target.value)}
+            data-autofocus
+          />
+        </div>
+        <div className="form-field is-full">
+          <label htmlFor="pw-new">New password</label>
+          <input
+            id="pw-new"
+            type="password"
+            autoComplete="new-password"
+            required
+            minLength={10}
+            aria-describedby="pw-new-hint"
+            value={next}
+            onChange={(e) => setNext(e.target.value)}
+          />
+          <span id="pw-new-hint" className="field-hint">
+            At least 10 characters.
+          </span>
+        </div>
+        <div className="form-field is-full">
+          <label htmlFor="pw-confirm">Confirm new password</label>
+          <input
+            id="pw-confirm"
+            type="password"
+            autoComplete="new-password"
+            required
+            value={confirm}
+            onChange={(e) => setConfirm(e.target.value)}
+          />
+        </div>
+        {error && (
+          <p className="form-error is-full" role="alert">
+            {error}
+          </p>
+        )}
+        <div className="form-field is-full dialog-foot">
+          <button type="button" className="btn btn-secondary" onClick={onClose}>
+            Cancel
+          </button>
+          <button type="submit" className="btn btn-primary" disabled={saving || !current || !next || !confirm}>
+            {saving ? "Saving" : "Change password"}
+          </button>
+        </div>
+      </form>
+    </Dialog>
+  );
+}
+
+function ResetPasswordDialog({
+  api,
+  account,
+  onClose,
+  onDone,
+}: {
+  api: ApiFn;
+  account: StaffAccount;
+  onClose: () => void;
+  onDone: () => void;
+}) {
+  const [password, setPassword] = useState("");
+  const [error, setError] = useState("");
+  const [saving, setSaving] = useState(false);
+
+  async function submit(e: FormEvent) {
+    e.preventDefault();
+    setError("");
+    if (password.length < 10) {
+      setError("The new password needs at least 10 characters.");
+      return;
+    }
+    setSaving(true);
+    try {
+      const { res, data } = await api<{ error?: string }>("/api/staff", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id: account.id, password }),
+      });
+      if (!res.ok) {
+        setError(data.error || "Could not reset the password.");
+        return;
+      }
+      onDone();
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <Dialog title={`Reset password for ${account.fullName}`} onClose={onClose}>
+      <p className="row-sub">Give the new password to {account.fullName} in person. They can change it after signing in.</p>
+      <form className="form-2col" onSubmit={submit} noValidate>
+        <div className="form-field is-full">
+          <label htmlFor="reset-pw">New password</label>
+          <input
+            id="reset-pw"
+            type="text"
+            autoComplete="off"
+            spellCheck={false}
+            aria-describedby="reset-pw-hint"
+            value={password}
+            onChange={(e) => setPassword(e.target.value)}
+            data-autofocus
+          />
+          <span id="reset-pw-hint" className="field-hint">
+            At least 10 characters.
+          </span>
+        </div>
+        {error && (
+          <p className="form-error is-full" role="alert">
+            {error}
+          </p>
+        )}
+        <div className="form-field is-full dialog-foot">
+          <button type="button" className="btn btn-secondary" onClick={onClose}>
+            Cancel
+          </button>
+          <button type="submit" className="btn btn-primary" disabled={saving || !password}>
+            {saving ? "Saving" : "Reset password"}
+          </button>
+        </div>
+      </form>
+    </Dialog>
+  );
+}
+
+function KioskSection({
+  api,
+  user,
+  branches,
+  onNotice,
+}: {
+  api: ApiFn;
+  user: SessionUser;
+  branches: Branch[];
+  onNotice: (n: NoticeState) => void;
+}) {
+  const router = useRouter();
+  const isAdmin = user.role === "admin";
+  const [branchChoice, setBranchChoice] = useState<string>(isAdmin ? "" : String(user.branchId ?? ""));
+  const [enrolling, setEnrolling] = useState(false);
+  const [enrollError, setEnrollError] = useState("");
+  const [confirmSignOut, setConfirmSignOut] = useState(false);
+  const [signingOut, setSigningOut] = useState(false);
+  const selectId = useId();
+
+  async function enroll() {
+    setEnrollError("");
+    if (isAdmin && !branchChoice) {
+      setEnrollError("Choose the branch this device belongs to.");
+      return;
+    }
+    setEnrolling(true);
+    try {
+      const { res, data } = await api<{ error?: string; ok?: boolean }>("/api/kiosk/enroll", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(isAdmin ? { branchId: Number(branchChoice) } : {}),
+      });
+      if (!res.ok) {
+        setEnrollError(data.error || "Could not set up this device.");
+        setEnrolling(false);
+        return;
+      }
+      router.push("/checkin");
+    } catch {
+      setEnrolling(false);
+    }
+  }
+
+  async function signOutAll() {
+    setSigningOut(true);
+    try {
+      const { res, data } = await api<{ error?: string }>("/api/kiosk/enroll", { method: "DELETE" });
+      if (!res.ok) {
+        onNotice({ type: "error", message: data.error || "Could not sign out the kiosks." });
+        return;
+      }
+      setConfirmSignOut(false);
+      onNotice({ type: "success", message: "Signed out every kiosk. Set each one up again to resume check-ins." });
+    } finally {
+      setSigningOut(false);
+    }
+  }
+
+  return (
+    <div className="kiosk-setup">
+      <h2 className="kiosk-setup-title">Gym kiosk</h2>
+      <p className="row-sub">
+        The kiosk is a tablet or PC left on the gym floor where members check themselves in with their code and PIN.
+        It shows only a first name and records the visit, nothing else.
+      </p>
+      <div className="kiosk-setup-row">
+        {isAdmin ? (
+          <div className="form-field">
+            <label htmlFor={selectId}>Branch for this device</label>
+            <select id={selectId} value={branchChoice} onChange={(e) => setBranchChoice(e.target.value)}>
+              <option value="">Choose a branch</option>
+              {branches.map((b) => (
+                <option key={b.id} value={b.id}>
+                  {b.name}
+                </option>
+              ))}
+            </select>
+          </div>
+        ) : (
+          <span className="pill-tag">{user.branchName ?? "Your branch"}</span>
+        )}
+        <button type="button" className="btn btn-primary btn-sm" onClick={enroll} disabled={enrolling}>
+          {enrolling ? "Setting up" : "Set up this device as the check-in kiosk"}
+        </button>
+      </div>
+      {enrollError && (
+        <p className="form-error" role="alert">
+          {enrollError}
+        </p>
+      )}
+      {isAdmin && (
+        <div className="kiosk-setup-row">
+          {confirmSignOut ? (
+            <div className="inline-confirm" role="group" aria-label="Confirm sign out of all kiosks">
+              <span>Every kiosk stops working until staff set it up again. Continue?</span>
+              <button type="button" className="btn btn-primary btn-sm" onClick={signOutAll} disabled={signingOut}>
+                {signingOut ? "Signing out" : "Sign out all kiosks"}
+              </button>
+              <button type="button" className="btn btn-ghost btn-sm" onClick={() => setConfirmSignOut(false)}>
+                Cancel
+              </button>
+            </div>
+          ) : (
+            <button type="button" className="btn btn-secondary btn-sm" onClick={() => setConfirmSignOut(true)}>
+              Sign out all kiosks
+            </button>
+          )}
         </div>
       )}
     </div>

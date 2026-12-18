@@ -1,18 +1,26 @@
 "use client";
 
-import { useRouter } from "next/navigation";
-import { useState, type FormEvent } from "react";
+import { useRef, useState, type FormEvent } from "react";
 import { TohldaLogo } from "./Logo";
 
 export function LoginForm({ showDemoHints }: { showDemoHints: boolean }) {
-  const router = useRouter();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
   const [submitting, setSubmitting] = useState(false);
+  const [showPassword, setShowPassword] = useState(false);
+  const passwordRef = useRef<HTMLInputElement>(null);
+
+  function failed(message: string) {
+    setError(message);
+    setPassword("");
+    setSubmitting(false);
+    requestAnimationFrame(() => passwordRef.current?.focus());
+  }
 
   async function handleSubmit(event: FormEvent) {
     event.preventDefault();
+    if (submitting) return;
     setError("");
     setSubmitting(true);
     try {
@@ -21,17 +29,21 @@ export function LoginForm({ showDemoHints }: { showDemoHints: boolean }) {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ email, password }),
       });
-      const data = (await res.json()) as { error?: string };
+      const data = (await res.json().catch(() => ({}))) as { error?: string };
       if (!res.ok) {
-        setError(data.error || "Sign in failed.");
-        setSubmitting(false);
+        const fallback =
+          res.status === 429
+            ? "Too many attempts. Wait a few minutes and try again."
+            : res.status === 401
+              ? "Wrong email or password."
+              : "Sign in failed. Try again.";
+        failed(data.error || fallback);
         return;
       }
-      router.push("/");
-      router.refresh();
+      // Full load so the app renders with the new session and the intro script runs.
+      window.location.assign("/");
     } catch {
-      setError("Network error while signing in.");
-      setSubmitting(false);
+      failed("Can't reach the server. Check the connection and try again.");
     }
   }
 
@@ -47,7 +59,7 @@ export function LoginForm({ showDemoHints }: { showDemoHints: boolean }) {
         <div className="login-brand">
           <TohldaLogo className="brand-logo" />
           <p className="login-subtitle">
-            Member Login &amp; Profile System for Admin and Front-Desk Staff.
+            Staff sign in for the front desk and admin.
           </p>
         </div>
 
@@ -57,7 +69,7 @@ export function LoginForm({ showDemoHints }: { showDemoHints: boolean }) {
           </div>
         )}
 
-        <form className="login-form" onSubmit={handleSubmit}>
+        <form className="login-form" onSubmit={handleSubmit} aria-busy={submitting}>
           <div className="form-field">
             <label htmlFor="login-email">Staff email</label>
             <input
@@ -67,15 +79,29 @@ export function LoginForm({ showDemoHints }: { showDemoHints: boolean }) {
               onChange={(e) => setEmail(e.target.value)}
               placeholder="admin@tohlda.ph"
               autoComplete="username"
+              inputMode="email"
+              spellCheck={false}
               autoCapitalize="none"
               required
             />
           </div>
           <div className="form-field">
-            <label htmlFor="login-password">Password</label>
+            <div className="login-label-row">
+              <label htmlFor="login-password">Password</label>
+              <button
+                type="button"
+                className="login-reveal"
+                aria-controls="login-password"
+                aria-pressed={showPassword}
+                onClick={() => setShowPassword((v) => !v)}
+              >
+                {showPassword ? "Hide password" : "Show password"}
+              </button>
+            </div>
             <input
+              ref={passwordRef}
               id="login-password"
-              type="password"
+              type={showPassword ? "text" : "password"}
               value={password}
               onChange={(e) => setPassword(e.target.value)}
               placeholder="Enter password"
@@ -83,10 +109,17 @@ export function LoginForm({ showDemoHints }: { showDemoHints: boolean }) {
               required
             />
           </div>
-          <button type="submit" className="btn btn-primary" disabled={submitting}>
-            {submitting ? "Signing in..." : "Sign in"}
+          <button type="submit" className="btn btn-primary login-submit" disabled={submitting}>
+            <span className="login-submit-label" data-hidden={submitting || undefined} aria-hidden={submitting}>
+              Sign in
+            </span>
+            <span className="login-submit-label" data-hidden={!submitting || undefined} aria-hidden={!submitting}>
+              Signing in…
+            </span>
           </button>
         </form>
+
+        <p className="login-note">Gym member? Use the check-in kiosk in the gym.</p>
 
         {showDemoHints && (
           <div className="demo-accounts">

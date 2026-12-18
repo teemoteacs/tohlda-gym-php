@@ -5,6 +5,7 @@ import { manilaTodayParts } from "@/lib/domain";
 import { GymRepository } from "@/lib/repository";
 import { getSession } from "@/lib/session";
 import { GymApp } from "@/components/GymApp";
+import { Intro } from "@/components/Intro";
 
 export const dynamic = "force-dynamic";
 
@@ -27,7 +28,9 @@ export default async function HomePage() {
   const { dateStr } = manilaTodayParts();
 
   return (
-    <GymApp
+    <>
+      <Intro />
+      <GymApp
       initialUser={session}
       initialBranchId={branchId}
       initialBranches={branches}
@@ -37,6 +40,7 @@ export default async function HomePage() {
       initialStaff={staff}
       todayDateStr={dateStr}
       emailLive={Boolean(process.env.RESEND_API_KEY)}
-    />
+      />
+    </>
   );
 }

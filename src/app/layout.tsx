@@ -2,7 +2,7 @@ import type { Metadata, Viewport } from "next";
 import type { ReactNode } from "react";
 
 export const metadata: Metadata = {
-  title: "TOHLDA Fitness Gym — Member Login & Profile System",
+  title: { default: "TOHLDA Fitness Gym", template: "%s | TOHLDA Fitness Gym" },
   description: "Multi-branch staff login, member directory, attendance check-in, and status tracker for TOHLDA Fitness Gym.",
 };
 
@@ -35,6 +35,8 @@ export default function RootLayout({ children }: { children: ReactNode }) {
         <link rel="stylesheet" href="/assets/css/attendance.css" />
         <link rel="stylesheet" href="/assets/css/reminders.css" />
         <link rel="stylesheet" href="/assets/css/login.css" />
+        <link rel="stylesheet" href="/assets/css/intro.css" />
+        <link rel="stylesheet" href="/assets/css/kiosk.css" />
         <script
           dangerouslySetInnerHTML={{
             __html: `(function(){try{var t=localStorage.getItem('tohlda-gym:theme');if(t==='light')document.documentElement.dataset.theme='light';}catch(e){}})();`,

@@ -1,4 +1,10 @@
-export function TohldaLogo({ className = "brand-logo" }: { className?: string }) {
+export function TohldaLogo({
+  className = "brand-logo",
+  masked = false,
+}: {
+  className?: string;
+  masked?: boolean;
+}) {
   return (
     <svg
       className={className}
@@ -7,6 +13,13 @@ export function TohldaLogo({ className = "brand-logo" }: { className?: string })
       role="img"
       aria-label="TOHLDA Fitness Gym"
     >
+      {masked && (
+        <defs>
+          <clipPath id="band-1" clipPathUnits="userSpaceOnUse"><rect x="68" y="15" width="534" height="103" /></clipPath>
+          <clipPath id="band-2" clipPathUnits="userSpaceOnUse"><rect x="23" y="128" width="586" height="102" /></clipPath>
+          <clipPath id="band-3" clipPathUnits="userSpaceOnUse"><rect x="266" y="238" width="340" height="107" /></clipPath>
+        </defs>
+      )}
       <g data-line="1">
         <path d="M69.42 18.25L135.43 18.25L135.43 41.63L114.29 41.63L114.29 113.15L90.56 113.15L90.56 41.63L69.42 41.63Z" />
         <path d="M183.27 16.14L184.37 16.14A48.24 49.85 0 0 1 232.61 65.99L232.61 66.2A48.24 49.85 0 0 1 184.37 116.05L183.27 116.05A48.24 49.85 0 0 1 135.03 66.2L135.03 65.99A48.24 49.85 0 0 1 183.27 16.14ZM158.54 65.74L158.54 66.28A25.22 26.23 0 0 0 183.76 92.51A25.22 26.23 0 0 0 208.97 66.28L208.97 65.74A25.22 26.23 0 0 0 183.76 39.51A25.22 26.23 0 0 0 158.54 65.74Z" />

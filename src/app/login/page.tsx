@@ -1,4 +1,5 @@
 import { redirect } from "next/navigation";
+import { isDemoMode } from "@/lib/config";
 import { getSession } from "@/lib/session";
 import { LoginForm } from "@/components/LoginForm";
 
@@ -9,5 +10,5 @@ export default async function LoginPage() {
   if (session) {
     redirect("/");
   }
-  return <LoginForm showDemoHints={process.env.HIDE_DEMO_HINTS !== "1"} />;
+  return <LoginForm showDemoHints={isDemoMode()} />;
 }
