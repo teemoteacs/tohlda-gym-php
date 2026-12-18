@@ -11,6 +11,7 @@ import {
   type SessionUser,
   type StaffAccount,
   type TriggerType,
+  computeInitials,
   formatDaysBadge,
   formatShortDate,
   isCurrentlyValid,
@@ -19,10 +20,10 @@ import {
   stateLabel,
   stateTone,
 } from "@/lib/domain";
-import type { DashboardPayload } from "@/lib/repository";
+import type { DashboardPayload, SignupRequest } from "@/lib/repository";
 import { TohldaLogo } from "./Logo";
 
-type TabKey = "overview" | "members" | "attendance" | "reminders" | "staff";
+type TabKey = "overview" | "members" | "signups" | "attendance" | "reminders" | "staff";
 type MemberFilter = "all" | "active" | "expiring" | "expired" | "inactive" | "returning";
 
 interface NoticeState {
@@ -111,6 +112,16 @@ export function GymApp({
   const [showAccount, setShowAccount] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
   const [resetTarget, setResetTarget] = useState<StaffAccount | null>(null);
+
+  const [signups, setSignups] = useState<SignupRequest[] | null>(null);
+  const [signupOpen, setSignupOpen] = useState(0);
+  const [signupError, setSignupError] = useState("");
+  const [signupSlow, setSignupSlow] = useState(false);
+  const [showClosed, setShowClosed] = useState(false);
+  const [ticket, setTicket] = useState<SignupRequest | null>(null);
+  const [signupAnnounce, setSignupAnnounce] = useState("");
+  const signupOpenRef = useRef<number | null>(null);
+  const signupSeq = useRef(0);
 
   const [regForm, setRegForm] = useState({
     branchId: initialBranchId ?? initialBranches[0]?.id ?? 1,
@@ -229,6 +240,77 @@ export function GymApp({
         setBranches(sData.branches);
       }
     }
+  }
+
+  async function loadSignups(closed: boolean = showClosed, target: number | null = branchId) {
+    const seq = ++signupSeq.current;
+    const q = target === null ? "all" : String(target);
+    const { res, data } = await api<{ error?: string; requests?: SignupRequest[]; open?: number }>(
+      `/api/signups?branch=${encodeURIComponent(q)}${closed ? "&closed=1" : ""}`,
+      { cache: "no-store" },
+    );
+    if (seq !== signupSeq.current) return;
+    if (!res.ok || !data.requests) {
+      if (res.status !== 401) setSignupError(data.error || "Could not load sign-ups.");
+      return;
+    }
+    setSignupError("");
+    setSignups(data.requests);
+    const open = data.open ?? 0;
+    const prev = signupOpenRef.current;
+    if (prev !== null && open > prev) {
+      const added = open - prev;
+      setSignupAnnounce(`${plural(added, "new sign-up request")}. ${open} waiting.`);
+    }
+    signupOpenRef.current = open;
+    setSignupOpen(open);
+  }
+
+  const loadSignupsRef = useRef(loadSignups);
+  loadSignupsRef.current = loadSignups;
+
+  useEffect(() => {
+    loadSignupsRef.current(showClosed, branchId);
+  }, [showClosed, branchId]);
+
+  useEffect(() => {
+    function tick() {
+      if (document.visibilityState === "visible") loadSignupsRef.current();
+    }
+    const timer = window.setInterval(tick, 30_000);
+    window.addEventListener("focus", tick);
+    document.addEventListener("visibilitychange", tick);
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener("focus", tick);
+      document.removeEventListener("visibilitychange", tick);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (signups !== null) {
+      setSignupSlow(false);
+      return;
+    }
+    const t = window.setTimeout(() => setSignupSlow(true), 400);
+    return () => window.clearTimeout(t);
+  }, [signups]);
+
+  async function handleSignupApproved(req: SignupRequest, member: MemberSnapshot, pin: string) {
+    setTicket(null);
+    setNotice({
+      type: "success",
+      message: `${member.fullName} (${member.memberCode}) approved and added to ${member.branchName}.`,
+      member,
+    });
+    setPinReveal({ fullName: member.fullName, memberCode: member.memberCode, pin });
+    await Promise.all([loadSignups(), refreshAll()]);
+  }
+
+  async function handleSignupDeclined(req: SignupRequest) {
+    setTicket(null);
+    setNotice({ type: "info", message: `Declined the request from ${req.fullName}. The photo was deleted.` });
+    await loadSignups();
   }
 
   function toggleTheme() {
@@ -628,6 +710,8 @@ export function GymApp({
       ? "Front desk"
       : tab === "members"
       ? "Members"
+      : tab === "signups"
+      ? "Sign-ups"
       : tab === "attendance"
       ? "Attendance"
       : tab === "reminders"
@@ -654,7 +738,8 @@ export function GymApp({
             className={`nav-link${tab === "overview" ? " is-active" : ""}`}
             onClick={() => setTab("overview")}
           >
-            <span>Front desk</span>
+            <span className="nav-long">Front desk</span>
+            <span className="nav-short">Desk</span>
           </button>
           <button
             type="button"
@@ -666,10 +751,24 @@ export function GymApp({
           </button>
           <button
             type="button"
+            className={`nav-link${tab === "signups" ? " is-active" : ""}`}
+            onClick={() => setTab("signups")}
+            aria-label={signupOpen > 0 ? `Sign-ups, ${signupOpen} waiting` : undefined}
+          >
+            <span>Sign-ups</span>
+            {signupOpen > 0 && (
+              <span className="nav-count tabular" aria-hidden="true">
+                {signupOpen}
+              </span>
+            )}
+          </button>
+          <button
+            type="button"
             className={`nav-link${tab === "attendance" ? " is-active" : ""}`}
             onClick={() => setTab("attendance")}
           >
-            <span>Attendance</span>
+            <span className="nav-long">Attendance</span>
+            <span className="nav-short">Visits</span>
             <span className="nav-count tabular">{dashboard.attendance.todayTotal}</span>
           </button>
           <button
@@ -677,7 +776,8 @@ export function GymApp({
             className={`nav-link${tab === "reminders" ? " is-active" : ""}`}
             onClick={() => setTab("reminders")}
           >
-            <span>Reminders</span>
+            <span className="nav-long">Reminders</span>
+            <span className="nav-short">Remind</span>
             {attentionCount > 0 && <span className="nav-count tabular">{attentionCount}</span>}
           </button>
           {user.role === "admin" && (
@@ -686,10 +786,14 @@ export function GymApp({
               className={`nav-link${tab === "staff" ? " is-active" : ""}`}
               onClick={() => setTab("staff")}
             >
-              <span>Staff &amp; Branches</span>
+              <span className="nav-long">Staff &amp; Branches</span>
+              <span className="nav-short">Staff</span>
             </button>
           )}
         </nav>
+        <div className="visually-hidden" role="status" aria-live="polite">
+          {signupAnnounce}
+        </div>
 
         <div className="sidebar-footer">
           <div className="session-meta">
@@ -1235,6 +1339,20 @@ export function GymApp({
                 </table>
               </div>
             </section>
+          )}
+
+          {tab === "signups" && (
+            <SignupQueue
+              requests={signups}
+              error={signupError}
+              slow={signupSlow}
+              showClosed={showClosed}
+              showBranch={user.role === "admin"}
+              onToggleClosed={() => setShowClosed((v) => !v)}
+              onRetry={() => loadSignups()}
+              onOpen={setTicket}
+              onOpenMember={openDrawer}
+            />
           )}
 
           {tab === "attendance" && (
@@ -1990,6 +2108,24 @@ export function GymApp({
         />
       )}
 
+      {ticket && (
+        <SignupTicketDialog
+          key={ticket.id}
+          ticket={ticket}
+          api={api}
+          todayDateStr={todayDateStr}
+          showBranch={user.role === "admin"}
+          myName={user.fullName}
+          onClose={() => setTicket(null)}
+          onReviewed={(t) => {
+            setTicket(t);
+            setSignups((list) => list?.map((r) => (r.id === t.id ? t : r)) ?? list);
+          }}
+          onApproved={handleSignupApproved}
+          onDeclined={handleSignupDeclined}
+        />
+      )}
+
       {pinReveal && <PinDialog reveal={pinReveal} onClose={() => setPinReveal(null)} />}
     </div>
   );
@@ -2454,5 +2590,416 @@ function KioskSection({
         </div>
       )}
     </div>
+  );
+}
+
+/** Minutes since a Manila local "YYYY-MM-DD HH:MM:SS" timestamp, as "12 min ago". */
+function timeAgo(manilaStamp: string, now: number = Date.now()): string {
+  const iso = `${manilaStamp.replace(" ", "T")}+08:00`;
+  const then = Date.parse(iso);
+  if (Number.isNaN(then)) return "";
+  const mins = Math.max(0, Math.floor((now - then) / 60_000));
+  if (mins < 1) return "Just now";
+  if (mins < 60) return `${mins} min ago`;
+  const hours = Math.floor(mins / 60);
+  if (hours < 24) return `${hours} h ago`;
+  const days = Math.floor(hours / 24);
+  return days === 1 ? "Yesterday" : `${days} days ago`;
+}
+
+function planLabel(plan: "monthly" | "annual"): string {
+  return plan === "annual" ? "Annual" : "Monthly";
+}
+
+function SignupPhoto({ request, size }: { request: SignupRequest; size: "thumb" | "large" }) {
+  const [failed, setFailed] = useState(false);
+  const src = request.hasPhoto
+    ? `/api/signups/${request.id}/photo`
+    : request.memberId
+    ? `/api/members/${request.memberId}/photo`
+    : null;
+  if (!src || failed) {
+    return (
+      <div className={`signup-photo is-${size} is-empty`} aria-hidden="true">
+        {computeInitials(request.fullName)}
+      </div>
+    );
+  }
+  return (
+    // eslint-disable-next-line @next/next/no-img-element
+    <img
+      className={`signup-photo is-${size}`}
+      src={src}
+      alt={`Photo of ${request.fullName}`}
+      loading={size === "thumb" ? "lazy" : undefined}
+      onError={() => setFailed(true)}
+    />
+  );
+}
+
+function SignupQueue({
+  requests,
+  error,
+  slow,
+  showClosed,
+  showBranch,
+  onToggleClosed,
+  onRetry,
+  onOpen,
+  onOpenMember,
+}: {
+  requests: SignupRequest[] | null;
+  error: string;
+  slow: boolean;
+  showClosed: boolean;
+  showBranch: boolean;
+  onToggleClosed: () => void;
+  onRetry: () => void;
+  onOpen: (r: SignupRequest) => void;
+  onOpenMember: (memberId: number) => void;
+}) {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const t = window.setInterval(() => setNow(Date.now()), 60_000);
+    return () => window.clearInterval(t);
+  }, []);
+
+  const open = (requests ?? []).filter((r) => r.status === "new" || r.status === "reviewing");
+  const closed = (requests ?? []).filter((r) => r.status === "approved" || r.status === "declined");
+
+  return (
+    <section className="panel-card signup-queue" aria-labelledby="signup-heading">
+      <div className="signup-head">
+        <div className="signup-head-text">
+          <h2 id="signup-heading" className="visually-hidden">
+            Sign-ups
+          </h2>
+          <p className="row-sub">People who asked to join at the kiosk. Check the photo, then approve or decline.</p>
+        </div>
+        <button type="button" className="btn btn-secondary btn-sm" aria-pressed={showClosed} onClick={onToggleClosed}>
+          {showClosed ? "Hide closed" : "Show closed"}
+        </button>
+      </div>
+
+      {error && (
+        <div className="signup-error" role="alert">
+          <p>{error}</p>
+          <button type="button" className="btn btn-ghost btn-sm" onClick={onRetry}>
+            Try again
+          </button>
+        </div>
+      )}
+
+      {requests === null ? (
+        !error && slow ? <p className="row-sub signup-loading">Loading sign-ups</p> : null
+      ) : open.length === 0 ? (
+        <div className="signup-empty">
+          <p className="signup-empty-title">No one is waiting.</p>
+          <p className="row-sub">New requests from the kiosk show up here.</p>
+        </div>
+      ) : (
+        <ul className="signup-list" aria-label="Waiting sign-up requests, oldest first">
+          {open.map((r, i) => (
+            <li key={r.id}>
+              <button
+                type="button"
+                className={`signup-row${i === 0 ? " is-oldest" : ""}`}
+                onClick={() => onOpen(r)}
+                data-signup-id={r.id}
+              >
+                <SignupPhoto request={r} size="thumb" />
+                <span className="signup-row-text">
+                  <span className="signup-row-name">{r.fullName}</span>
+                  <span className="row-sub signup-row-contact">
+                    {[r.phone, r.email].filter(Boolean).join(" · ") || "No contact given"}
+                  </span>
+                  <span className="signup-row-meta">
+                    <span className={`pill-tag${r.status === "reviewing" ? " is-warn" : ""}`}>
+                      {r.status === "reviewing" ? "In review" : "New"}
+                    </span>
+                    <span className="pill-tag">{planLabel(r.planInterest)}</span>
+                    {showBranch && <span className="pill-tag">{r.branchName}</span>}
+                  </span>
+                </span>
+                <span className="signup-row-age tabular">
+                  {i === 0 && open.length > 1 ? "Oldest · " : ""}
+                  {timeAgo(r.createdAt, now)}
+                </span>
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+
+      {showClosed && requests !== null && (
+        <div className="signup-closed">
+          <h3 className="signup-subtitle">Closed</h3>
+          {closed.length === 0 ? (
+            <p className="row-sub">Nothing closed yet.</p>
+          ) : (
+            <ul className="signup-closed-list">
+              {closed.map((r) => (
+                <li key={r.id} className="signup-closed-row">
+                  <span className="signup-row-text">
+                    <span className="signup-row-name">{r.fullName}</span>
+                    <span className="row-sub">
+                      {r.status === "approved" ? "Approved" : "Declined"}
+                      {r.handledByName ? ` by ${r.handledByName}` : ""}
+                      {r.handledAt ? ` · ${timeAgo(r.handledAt, now)}` : ""}
+                      {showBranch ? ` · ${r.branchName}` : ""}
+                    </span>
+                    {r.status === "declined" && r.declineReason && (
+                      <span className="row-sub signup-reason">Reason: {r.declineReason}</span>
+                    )}
+                  </span>
+                  {r.status === "approved" && r.memberId ? (
+                    <button type="button" className="btn btn-ghost btn-sm" onClick={() => onOpenMember(r.memberId!)}>
+                      View member
+                    </button>
+                  ) : (
+                    <span className={`pill-tag${r.status === "declined" ? "" : " is-ok"}`}>
+                      {r.status === "approved" ? "Approved" : "Declined"}
+                    </span>
+                  )}
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      )}
+    </section>
+  );
+}
+
+function SignupTicketDialog({
+  ticket,
+  api,
+  todayDateStr,
+  showBranch,
+  myName,
+  onClose,
+  onReviewed,
+  onApproved,
+  onDeclined,
+}: {
+  ticket: SignupRequest;
+  api: ApiFn;
+  todayDateStr: string;
+  showBranch: boolean;
+  myName: string;
+  onClose: () => void;
+  onReviewed: (t: SignupRequest) => void;
+  onApproved: (t: SignupRequest, member: MemberSnapshot, pin: string) => void;
+  onDeclined: (t: SignupRequest) => void;
+}) {
+  const [mode, setMode] = useState<"view" | "approve" | "decline" | "decline-confirm">("view");
+  const [plan, setPlan] = useState<PlanType>(ticket.planInterest);
+  const [startsOn, setStartsOn] = useState(todayDateStr);
+  const [reason, setReason] = useState("");
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  const ids = useId();
+  const firstMode = useRef(true);
+
+  useEffect(() => {
+    if (firstMode.current) {
+      firstMode.current = false;
+      return;
+    }
+    document.querySelector<HTMLElement>(".signup-dialog [data-autofocus]")?.focus();
+  }, [mode]);
+
+  async function patch<T extends { error?: string }>(body: object) {
+    setBusy(true);
+    setError("");
+    const result = await api<T>(`/api/signups/${ticket.id}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    setBusy(false);
+    if (!result.res.ok && result.res.status !== 401) setError(result.data.error || "Could not update this request.");
+    return result;
+  }
+
+  async function startReview() {
+    const { res } = await patch<{ error?: string; ok?: boolean }>({ action: "review" });
+    if (res.ok) onReviewed({ ...ticket, status: "reviewing", handledByName: myName });
+  }
+
+  async function approve(e: FormEvent) {
+    e.preventDefault();
+    const { res, data } = await patch<{ error?: string; member?: MemberSnapshot; pin?: string }>({
+      action: "approve",
+      planType: plan,
+      startsOn,
+    });
+    if (res.ok && data.member && data.pin) onApproved(ticket, data.member, data.pin);
+  }
+
+  async function decline() {
+    const { res } = await patch<{ error?: string; ok?: boolean }>({ action: "decline", reason: reason.trim() });
+    if (res.ok) onDeclined(ticket);
+  }
+
+  return (
+    <Dialog title={ticket.fullName} onClose={onClose} className="signup-dialog">
+      <div className="signup-detail">
+        <SignupPhoto request={ticket} size="large" />
+        <dl className="signup-facts">
+          <div>
+            <dt>Asked</dt>
+            <dd className="tabular">
+              {timeAgo(ticket.createdAt)} · {ticket.createdAt.slice(0, 16)}
+            </dd>
+          </div>
+          <div>
+            <dt>Phone</dt>
+            <dd className="tabular">{ticket.phone || "Not given"}</dd>
+          </div>
+          <div>
+            <dt>Email</dt>
+            <dd className="signup-email">{ticket.email || "Not given"}</dd>
+          </div>
+          <div>
+            <dt>Plan interest</dt>
+            <dd>{planLabel(ticket.planInterest)}</dd>
+          </div>
+          {showBranch && (
+            <div>
+              <dt>Branch</dt>
+              <dd>{ticket.branchName}</dd>
+            </div>
+          )}
+          <div>
+            <dt>Status</dt>
+            <dd>
+              {ticket.status === "reviewing"
+                ? `In review${ticket.handledByName ? ` by ${ticket.handledByName === myName ? "you" : ticket.handledByName}` : ""}`
+                : "New"}
+            </dd>
+          </div>
+        </dl>
+      </div>
+      {ticket.note && (
+        <div className="signup-note">
+          <p className="signup-note-label">Note</p>
+          <p>{ticket.note}</p>
+        </div>
+      )}
+
+      {error && (
+        <p className="form-error" role="alert">
+          {error}
+        </p>
+      )}
+
+      {mode === "view" && (
+        <div className="signup-actions">
+          {ticket.status === "new" && (
+            <button type="button" className="btn btn-secondary" disabled={busy} onClick={startReview}>
+              {busy ? "Starting" : "Start review"}
+            </button>
+          )}
+          <button
+            type="button"
+            className="btn btn-ghost tone-danger"
+            onClick={() => {
+              setError("");
+              setMode("decline");
+            }}
+          >
+            Decline
+          </button>
+          <button
+            type="button"
+            className="btn btn-primary"
+            data-autofocus
+            onClick={() => {
+              setError("");
+              setMode("approve");
+            }}
+          >
+            Approve
+          </button>
+        </div>
+      )}
+
+      {mode === "approve" && (
+        <form className="signup-step" onSubmit={approve}>
+          <div className="signup-step-fields">
+            <div className="form-field">
+              <label htmlFor={`${ids}-plan`}>Plan</label>
+              <select
+                id={`${ids}-plan`}
+                value={plan}
+                onChange={(e) => setPlan(e.target.value === "annual" ? "annual" : "monthly")}
+                data-autofocus
+              >
+                <option value="monthly">Monthly</option>
+                <option value="annual">Annual</option>
+              </select>
+            </div>
+            <div className="form-field">
+              <label htmlFor={`${ids}-start`}>Starts on</label>
+              <input
+                id={`${ids}-start`}
+                type="date"
+                value={startsOn}
+                onChange={(e) => setStartsOn(e.target.value)}
+              />
+            </div>
+          </div>
+          <div className="signup-actions">
+            <button type="button" className="btn btn-ghost" onClick={() => setMode("view")}>
+              Back
+            </button>
+            <button type="submit" className="btn btn-primary" disabled={busy}>
+              {busy ? "Approving" : "Approve and add member"}
+            </button>
+          </div>
+        </form>
+      )}
+
+      {(mode === "decline" || mode === "decline-confirm") && (
+        <div className="signup-step">
+          <div className="form-field">
+            <label htmlFor={`${ids}-reason`}>Reason (optional)</label>
+            <textarea
+              id={`${ids}-reason`}
+              rows={3}
+              maxLength={300}
+              value={reason}
+              onChange={(e) => setReason(e.target.value)}
+              data-autofocus={mode === "decline" ? true : undefined}
+              disabled={mode === "decline-confirm"}
+            />
+            <span className="row-sub tabular signup-count">{reason.length}/300</span>
+          </div>
+          {mode === "decline" ? (
+            <div className="signup-actions">
+              <button type="button" className="btn btn-ghost" onClick={() => setMode("view")}>
+                Back
+              </button>
+              <button type="button" className="btn btn-secondary tone-danger" onClick={() => setMode("decline-confirm")}>
+                Decline
+              </button>
+            </div>
+          ) : (
+            <div className="signup-confirm">
+              <p className="signup-confirm-text">Decline and delete the photo?</p>
+              <div className="signup-actions">
+                <button type="button" className="btn btn-ghost" onClick={() => setMode("decline")}>
+                  Cancel
+                </button>
+                <button type="button" className="btn btn-primary" disabled={busy} onClick={decline} data-autofocus>
+                  {busy ? "Declining" : "Decline and delete"}
+                </button>
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+    </Dialog>
   );
 }

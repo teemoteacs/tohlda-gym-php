@@ -11,19 +11,24 @@ export function apiFailure(err: unknown, fallback: string): NextResponse {
   return NextResponse.json({ error: fallback }, { status: 500 });
 }
 
-export async function readJson<T extends object>(request: Request): Promise<T> {
-  const length = Number(request.headers.get("content-length") ?? 0);
-  if (length > 64_000) throw new UserError("That request is too large.", 413);
+export async function readJson<T extends object = Record<string, unknown>>(
+  request: Request,
+  maxBytes = 64_000
+): Promise<T> {
+  const declared = Number(request.headers.get("content-length") ?? 0);
+  if (declared > maxBytes) throw new UserError("That request is too large.", 413);
+  const text = await request.text();
+  if (text.length > maxBytes) throw new UserError("That request is too large.", 413);
+  let parsed: unknown;
   try {
-    const parsed = (await request.json()) as unknown;
-    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
-      throw new UserError("Send a JSON object.");
-    }
-    return parsed as T;
-  } catch (err) {
-    if (err instanceof UserError) throw err;
+    parsed = JSON.parse(text);
+  } catch {
     throw new UserError("Send valid JSON.");
   }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+    throw new UserError("Send a JSON object.");
+  }
+  return parsed as T;
 }
 
 export async function requireSession(options: { admin?: boolean } = {}): Promise<SessionUser | NextResponse> {

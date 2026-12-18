@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { TohldaLogo } from "@/components/Logo";
+import { KioskSignup } from "@/components/KioskSignup";
 
 const PIN_LENGTH = 6;
 const SUCCESS_MS = 4000;
@@ -52,6 +53,8 @@ export function KioskCheckin({ branchName }: { branchName: string }) {
   const [locked, setLocked] = useState(false);
   const [canRetry, setCanRetry] = useState(false);
   const [unset, setUnset] = useState(false);
+  const [signup, setSignup] = useState(false);
+  const signupBtnRef = useRef<HTMLButtonElement>(null);
 
   const idRef = useRef<HTMLInputElement>(null);
   const pinRef = useRef<HTMLInputElement>(null);
@@ -164,6 +167,22 @@ export function KioskCheckin({ branchName }: { branchName: string }) {
   };
 
   if (unset) return <KioskNotSetUp />;
+
+  if (signup) {
+    return (
+      <main className="kiosk kiosk--signup">
+        <KioskSignup
+          onClose={() => {
+            setSignup(false);
+            setIdentifier("");
+            setPin("");
+            setError(null);
+            requestAnimationFrame(() => signupBtnRef.current?.focus());
+          }}
+        />
+      </main>
+    );
+  }
 
   if (success) {
     return (
@@ -342,6 +361,18 @@ export function KioskCheckin({ branchName }: { branchName: string }) {
             </button>
           </>
         )}
+        <button
+          ref={signupBtnRef}
+          type="button"
+          className="kiosk-signup-link"
+          onClick={() => {
+            if (idleTimer.current) clearTimeout(idleTimer.current);
+            setError(null);
+            setSignup(true);
+          }}
+        >
+          New here? Sign up
+        </button>
       </form>
     </main>
   );

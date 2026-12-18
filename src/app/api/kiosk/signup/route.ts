@@ -27,7 +27,7 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: "Too many sign-ups just now. Please ask the front desk." }, { status: 429 });
     }
 
-    const body = (await readJson(request)) as {
+    const body = (await readJson(request, 400_000)) as {
       fullName?: unknown;
       phone?: unknown;
       email?: unknown;
