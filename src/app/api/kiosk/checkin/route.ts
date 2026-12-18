@@ -22,7 +22,10 @@ export async function POST(request: Request) {
     const identifier = String(body.identifier ?? "").trim().slice(0, 80);
     const pin = String(body.pin ?? "");
 
-    const keys = [`kiosk-ip:${clientKey(request)}`, `kiosk-id:${identifier.toLowerCase().replace(/[\s\-().]/g, "")}`];
+    const target = await repo.findMemberForLogin(identifier);
+    const typedKey = `kiosk-id:${identifier.toLowerCase().replace(/[\s\-().]/g, "")}`;
+    const keys = [`kiosk-ip:${clientKey(request)}`, typedKey];
+    if (target) keys.push(`kiosk-member:${target.id}`);
     const waitMs = await repo.checkLoginThrottle(keys);
     if (waitMs > 0) {
       const minutes = Math.ceil(waitMs / 60_000);
@@ -37,7 +40,7 @@ export async function POST(request: Request) {
       await repo.recordLoginFailure(keys);
       return NextResponse.json({ error: "That code or PIN doesn't match. Check it and try again." }, { status: 401 });
     }
-    await repo.clearLoginFailures([keys[1]]);
+    await repo.clearLoginFailures(keys.slice(1));
     return NextResponse.json({ ok: true, ...result }, { headers: { "Cache-Control": "no-store" } });
   } catch (err) {
     return apiFailure(err, "Check-in didn't go through. Try again or see the front desk.");

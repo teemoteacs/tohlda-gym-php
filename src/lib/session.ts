@@ -9,7 +9,7 @@ export async function getSession(): Promise<SessionUser | null> {
   const claimed = verifySessionToken(jar.get(SESSION_COOKIE_NAME)?.value);
   if (!claimed) return null;
   const repo = new GymRepository(await getDb());
-  return repo.getSessionUser(claimed.id);
+  return repo.getSessionUser(claimed.id, claimed.sessionVersion);
 }
 
 export async function getKioskBranch(): Promise<{ branchId: number; branchName: string } | null> {

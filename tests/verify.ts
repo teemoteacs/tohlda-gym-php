@@ -219,6 +219,28 @@ async function main() {
   const old = new Date(Date.now() + 40 * 86_400_000);
   check((await repo.purgeStaleSignups(old)) >= 1 && (await repo.listSignupRequests(null, false)).length === 0, "Tickets older than 30 days are closed and their photos erased");
 
+  const sessAdmin = await repo.getSessionUser(admin!.id);
+  const staleToken = signSessionToken(sessAdmin!);
+  check((await repo.getSessionUser(admin!.id, verifySessionToken(staleToken)!.sessionVersion))?.id === admin!.id, "A fresh session token matches the account's session version");
+  const victimId = await repo.createStaff({ email: "victim@tohlda.ph", password: "Strong-desk-4242", fullName: "Victim Desk", role: "staff", branchId: 1 });
+  const victimSession = await repo.getSessionUser(victimId);
+  const victimToken = signSessionToken(victimSession!);
+  await repo.resetStaffPassword(victimId, "Reset-pass-98765");
+  check((await repo.getSessionUser(victimId, verifySessionToken(victimToken)!.sessionVersion)) === null, "Resetting a password ends the old sessions");
+  await repo.changeOwnPassword(victimId, "Reset-pass-98765", "Fresh-pass-13579");
+  check((await repo.getSessionUser(victimId, verifySessionToken(victimToken)!.sessionVersion)) === null, "Changing a password keeps old tokens dead");
+
+  const renewTarget = await repo.registerMember({ branchId: 1, fullName: "Renew Twice", phone: "", email: "", planType: "monthly", startsOn: "", notes: "", recordedBy: admin!.id });
+  await repo.renewMember({ memberId: renewTarget.id, allowedBranchId: 1, planType: "monthly", recordedBy: admin!.id });
+  check(await rejects(() => repo.renewMember({ memberId: renewTarget.id, allowedBranchId: 1, planType: "monthly", recordedBy: admin!.id })), "A double click cannot renew the same member twice");
+  const later = new Date(Date.now() + 60_000);
+  await repo.renewMember({ memberId: renewTarget.id, allowedBranchId: 1, planType: "monthly", recordedBy: admin!.id, now: later });
+  check(true, "A deliberate second renewal after the cooldown is allowed");
+
+  const looked = await repo.findMemberForLogin(created.memberCode);
+  const byPhone = await repo.findMemberForLogin("0917 000 1122");
+  check(looked !== null && byPhone !== null && looked.id === byPhone.id, "Code and phone resolve to the same member for throttling");
+
   const cssFiles = [
     path.join(process.cwd(), "public", "assets", "app.css"),
     ...fs

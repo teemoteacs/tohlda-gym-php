@@ -41,6 +41,8 @@ export async function requireSession(options: { admin?: boolean } = {}): Promise
 }
 
 export function clientKey(request: Request): string {
+  const trusted = process.env.VERCEL === "1" || process.env.TRUST_PROXY === "1";
+  if (!trusted) return "local";
   const forwarded = request.headers.get("x-forwarded-for")?.split(",")[0]?.trim();
   return forwarded || request.headers.get("x-real-ip") || "local";
 }

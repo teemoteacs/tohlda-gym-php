@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { SESSION_COOKIE_NAME, signSessionToken } from "@/lib/auth";
+import { SESSION_COOKIE_NAME, SESSION_TTL_SECONDS, signSessionToken } from "@/lib/auth";
 import { getDb } from "@/lib/db";
 import { apiFailure, clientKey, isHttps, readJson } from "@/lib/http";
 import { GymRepository } from "@/lib/repository";
@@ -35,7 +35,7 @@ export async function POST(request: Request) {
       sameSite: "lax",
       secure: isHttps(request),
       path: "/",
-      maxAge: 60 * 60 * 24 * 7,
+      maxAge: SESSION_TTL_SECONDS,
     });
     return response;
   } catch (err) {

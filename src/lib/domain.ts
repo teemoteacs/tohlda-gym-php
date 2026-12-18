@@ -29,6 +29,7 @@ export interface SessionUser {
   role: UserRole;
   branchId: number | null;
   branchName: string | null;
+  sessionVersion?: number;
 }
 
 export interface StaffAccount {

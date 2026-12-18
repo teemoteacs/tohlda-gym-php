@@ -4,7 +4,7 @@ import type { SessionUser } from "./domain.ts";
 
 export const SESSION_COOKIE_NAME = "tohlda_session";
 
-const SESSION_TTL_SECONDS = 60 * 60 * 24 * 7;
+export const SESSION_TTL_SECONDS = 60 * 60 * 24 * 3;
 
 const DUMMY_HASH = hashPasswordSync("tohlda-dummy-password-for-timing");
 
@@ -36,11 +36,13 @@ export function verifyPassword(password: string, stored: string): boolean {
 
 interface SessionPayload extends SessionUser {
   exp: number;
+  sv: number;
 }
 
 export function signSessionToken(user: SessionUser): string {
   const payload: SessionPayload = {
     ...user,
+    sv: user.sessionVersion ?? 1,
     exp: Math.floor(Date.now() / 1000) + SESSION_TTL_SECONDS,
   };
   const encoded = Buffer.from(JSON.stringify(payload), "utf8").toString("base64url");
@@ -83,6 +85,7 @@ export function verifySessionToken(token: string | undefined): SessionUser | nul
       role: parsed.role === "admin" ? "admin" : "staff",
       branchId: parsed.branchId === null ? null : Number(parsed.branchId),
       branchName: parsed.branchName ?? null,
+      sessionVersion: typeof parsed.sv === "number" ? parsed.sv : 1,
     };
   } catch {
     return null;

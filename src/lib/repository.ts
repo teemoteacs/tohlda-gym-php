@@ -75,6 +75,7 @@ export interface DashboardPayload {
 export const LOGIN_WINDOW_MS = 15 * 60 * 1000;
 export const LOGIN_LOCK_MS = 15 * 60 * 1000;
 export const LOGIN_MAX_FAILURES = 5;
+export const RENEW_COOLDOWN_MS = 30_000;
 
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const PHONE_PATTERN = /^[0-9+()\-\s.]{0,40}$/;
@@ -176,7 +177,7 @@ export class GymRepository {
     }
   }
 
-  async getSessionUser(userId: number): Promise<SessionUser | null> {
+  async getSessionUser(userId: number, expectedVersion?: number): Promise<SessionUser | null> {
     const rows = await this.db.query<{
       id: number;
       email: string;
@@ -185,8 +186,9 @@ export class GymRepository {
       branch_id: number | null;
       branch_name: string | null;
       is_active: number;
+      session_version: number;
     }>(
-      `SELECT u.id, u.email, u.full_name, u.role, u.branch_id, b.name AS branch_name, u.is_active
+      `SELECT u.id, u.email, u.full_name, u.role, u.branch_id, b.name AS branch_name, u.is_active, u.session_version
        FROM users u
        LEFT JOIN branches b ON b.id = u.branch_id
        WHERE u.id = $1`,
@@ -194,6 +196,7 @@ export class GymRepository {
     );
     const user = rows[0];
     if (!user || Number(user.is_active) !== 1) return null;
+    if (expectedVersion !== undefined && Number(user.session_version) !== expectedVersion) return null;
     return {
       id: Number(user.id),
       email: user.email,
@@ -201,6 +204,7 @@ export class GymRepository {
       role: user.role === "admin" ? "admin" : "staff",
       branchId: user.branch_id === null ? null : Number(user.branch_id),
       branchName: user.branch_name ?? null,
+      sessionVersion: Number(user.session_version),
     };
   }
 
@@ -217,7 +221,7 @@ export class GymRepository {
     if (newPassword === currentPassword) {
       throw new UserError("Choose a password you have not used just now.");
     }
-    await this.db.execute("UPDATE users SET password_hash = $1 WHERE id = $2", [
+    await this.db.execute("UPDATE users SET password_hash = $1, session_version = session_version + 1 WHERE id = $2", [
       hashPassword(newPassword),
       userId,
     ]);
@@ -227,7 +231,7 @@ export class GymRepository {
     const rows = await this.db.query<{ email: string }>("SELECT email FROM users WHERE id = $1", [userId]);
     if (!rows[0]) throw new UserError("Staff account not found.", 404);
     validatePassword(newPassword, rows[0].email);
-    await this.db.execute("UPDATE users SET password_hash = $1 WHERE id = $2", [
+    await this.db.execute("UPDATE users SET password_hash = $1, session_version = session_version + 1 WHERE id = $2", [
       hashPassword(newPassword),
       userId,
     ]);
@@ -246,8 +250,9 @@ export class GymRepository {
       branch_id: number | null;
       branch_name: string | null;
       is_active: number;
+      session_version: number;
     }>(
-      `SELECT u.id, u.email, u.password_hash, u.full_name, u.role, u.branch_id, b.name AS branch_name, u.is_active
+      `SELECT u.id, u.email, u.password_hash, u.full_name, u.role, u.branch_id, b.name AS branch_name, u.is_active, u.session_version
        FROM users u
        LEFT JOIN branches b ON b.id = u.branch_id
        WHERE LOWER(u.email) = $1
@@ -270,6 +275,7 @@ export class GymRepository {
       role: user.role === "admin" ? "admin" : "staff",
       branchId: user.branch_id === null ? null : Number(user.branch_id),
       branchName: user.branch_name ?? null,
+      sessionVersion: Number(user.session_version),
     };
   }
 
@@ -405,12 +411,9 @@ export class GymRepository {
     return pin;
   }
 
-  async authenticateMember(identifier: string, pin: string): Promise<{ id: number } | null> {
+  async findMemberForLogin(identifier: string): Promise<{ id: number; pinHash: string } | null> {
     const raw = identifier.trim();
-    if (!raw || raw.length > 80 || !/^\d{6}$/.test(pin)) {
-      burnPasswordCheck(pin);
-      return null;
-    }
+    if (!raw || raw.length > 80) return null;
     const compactPhone = raw.replace(/[\s\-().]/g, "");
     const rows = await this.db.query<{ id: number; pin_hash: string }>(
       `SELECT id, pin_hash FROM members
@@ -419,12 +422,20 @@ export class GymRepository {
        LIMIT 2`,
       [raw.toUpperCase(), compactPhone]
     );
-    const candidate = rows.length === 1 ? rows[0] : undefined;
-    if (!candidate || !candidate.pin_hash) {
+    return rows.length === 1 ? { id: Number(rows[0].id), pinHash: rows[0].pin_hash } : null;
+  }
+
+  async authenticateMember(identifier: string, pin: string): Promise<{ id: number } | null> {
+    if (!/^\d{6}$/.test(pin)) {
       burnPasswordCheck(pin);
       return null;
     }
-    return verifyPassword(pin, candidate.pin_hash) ? { id: Number(candidate.id) } : null;
+    const candidate = await this.findMemberForLogin(identifier);
+    if (!candidate || !candidate.pinHash) {
+      burnPasswordCheck(pin);
+      return null;
+    }
+    return verifyPassword(pin, candidate.pinHash) ? { id: candidate.id } : null;
   }
 
   async createSignupRequest(input: {
@@ -875,6 +886,18 @@ export class GymRepository {
     const { dateStr, dateTimeStr } = manilaTodayParts(now);
     const existing = await this.findMemberSnapshot(input.memberId, input.allowedBranchId, now);
     if (!existing) throw new UserError("Member not found in your accessible branch.");
+
+    const lastCycle = await this.db.query<{ is_renewal: number; recorded_at: string }>(
+      "SELECT is_renewal, recorded_at FROM membership_cycles WHERE member_id = $1 ORDER BY id DESC LIMIT 1",
+      [input.memberId]
+    );
+    if (lastCycle[0] && Number(lastCycle[0].is_renewal) === 1) {
+      const recordedMs = Date.parse(lastCycle[0].recorded_at.replace(" ", "T") + "+08:00");
+      const nowMs = Date.parse(dateTimeStr.replace(" ", "T") + "+08:00");
+      if (!Number.isNaN(recordedMs) && nowMs - recordedMs < RENEW_COOLDOWN_MS) {
+        throw new UserError("This membership was just renewed. Refresh before renewing again.", 409);
+      }
+    }
 
     const effectiveStart = existing.expiresOn > dateStr ? existing.expiresOn : dateStr;
     const newExpiry = computeExpiry(effectiveStart, input.planType);

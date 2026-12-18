@@ -34,6 +34,7 @@ CREATE TABLE IF NOT EXISTS users (
   role VARCHAR(24) NOT NULL CHECK (role IN ('admin', 'staff')),
   branch_id INTEGER REFERENCES branches(id) ON DELETE SET NULL,
   is_active INTEGER NOT NULL DEFAULT 1,
+  session_version INTEGER NOT NULL DEFAULT 1,
   created_at VARCHAR(32) NOT NULL
 );
 
@@ -247,6 +248,12 @@ async function initializeSchemaAndSeed(adapter: DbAdapter, demo: boolean): Promi
     await adapter.query("SELECT pin_hash FROM members LIMIT 1");
   } catch {
     await adapter.execute("ALTER TABLE members ADD COLUMN pin_hash TEXT NOT NULL DEFAULT ''");
+  }
+
+  try {
+    await adapter.query("SELECT session_version FROM users LIMIT 1");
+  } catch {
+    await adapter.execute("ALTER TABLE users ADD COLUMN session_version INTEGER NOT NULL DEFAULT 1");
   }
 
   try {

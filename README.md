@@ -45,7 +45,7 @@ Demo accounts and sample members exist only in local development without `DATABA
 
 ## Security notes
 
-- Sessions are signed, HTTP-only, SameSite cookies, re-checked against the database on every request, so disabling an account ends its session at once.
+- Sessions are signed, HTTP-only, SameSite cookies valid for 3 days, re-checked against the database on every request, so disabling an account, resetting its password or changing it ends its sessions at once.
 - Passwords use scrypt and must be 10+ characters. Sign-in is throttled per account and per address; timing is equalised for unknown accounts.
 - Mutating API calls from another origin are rejected, and every response carries CSP, frame, referrer and permission headers.
 - Branch scope is enforced in the repository layer, not only the routes. CSV exports neutralise spreadsheet formulas. Backups never include password or PIN hashes.
