@@ -7,6 +7,7 @@ import {
   type DispatchLog,
   type MemberRow,
   type MemberSnapshot,
+  type MemberTier,
   type MessageTemplate,
   type PlanType,
   type SessionUser,
@@ -17,6 +18,10 @@ import {
   computeExpiry,
   isCurrentlyValid,
   manilaTodayParts,
+  memberTierLabel,
+  parseMemberTier,
+  parsePlanType,
+  planLabel,
   renderTemplateString,
   toCsv,
   toMemberSnapshot,
@@ -70,6 +75,9 @@ export interface DashboardPayload {
     branchId: number;
     branchName: string;
     checkedInAt: string;
+    checkedOutAt: string;
+    planType: PlanType;
+    memberTier: MemberTier;
   }>;
 }
 
@@ -114,6 +122,12 @@ export interface SignupRequest {
   fullName: string;
   phone: string;
   email: string;
+  dateOfBirth: string;
+  address: string;
+  medicalConditions: string;
+  allergies: string;
+  emergencyContactName: string;
+  emergencyContactPhone: string;
   planInterest: PlanType;
   note: string;
   status: SignupStatus;
@@ -451,30 +465,49 @@ export class GymRepository {
     fullName: string;
     phone: string;
     email: string;
+    dateOfBirth?: string;
+    address?: string;
+    medicalConditions?: string;
+    allergies?: string;
+    emergencyContactName?: string;
+    emergencyContactPhone?: string;
     planInterest: string;
     note: string;
     photo: string;
     consent: boolean;
     now?: Date;
   }): Promise<number> {
-    if (!input.consent) throw new UserError("Please agree to the photo notice to continue.");
+    if (!input.consent) throw new UserError("Please agree to the waiver and photo notice to continue.");
     const fullName = input.fullName.trim().replace(/\s+/g, " ");
     if (fullName.length < 2) throw new UserError("Enter your full name.");
     if (fullName.length > 180) throw new UserError("That name is too long.");
     const contact = cleanContact(input);
     if (!contact.phone && !contact.email) throw new UserError("Enter a phone number or an email so the front desk can reach you.");
+    const dob = (input.dateOfBirth ?? "").trim();
+    if (dob && !isRealDate(dob)) throw new UserError("Enter a valid date of birth or leave it blank.");
+    const emPhone = (input.emergencyContactPhone ?? "").trim();
+    if (emPhone && !PHONE_PATTERN.test(emPhone)) throw new UserError("Emergency contact number contains invalid characters.");
     const photo = parseSignupPhoto(input.photo);
     await this.requireBranch(input.branchId);
     const { dateTimeStr } = manilaTodayParts(input.now ?? new Date());
     const rows = await this.db.query<{ id: number }>(
-      `INSERT INTO signup_requests (branch_id, full_name, phone, email, plan_interest, note, photo, consent_at, status, created_at)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'new', $8) RETURNING id`,
+      `INSERT INTO signup_requests (
+         branch_id, full_name, phone, email, date_of_birth, address, medical_conditions, allergies,
+         emergency_contact_name, emergency_contact_phone, plan_interest, note, photo, consent_at, status, created_at
+       )
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, 'new', $14) RETURNING id`,
       [
         input.branchId,
         fullName,
         contact.phone,
         contact.email,
-        input.planInterest === "annual" ? "annual" : "monthly",
+        dob,
+        (input.address ?? "").trim().slice(0, 260),
+        (input.medicalConditions ?? "").trim().slice(0, 300),
+        (input.allergies ?? "").trim().slice(0, 240),
+        (input.emergencyContactName ?? "").trim().slice(0, 160),
+        emPhone.slice(0, 40),
+        parsePlanType(input.planInterest),
         input.note.trim().slice(0, 300),
         photo,
         dateTimeStr,
@@ -499,6 +532,12 @@ export class GymRepository {
       full_name: string;
       phone: string;
       email: string;
+      date_of_birth: string;
+      address: string;
+      medical_conditions: string;
+      allergies: string;
+      emergency_contact_name: string;
+      emergency_contact_phone: string;
       plan_interest: string;
       note: string;
       status: string;
@@ -509,7 +548,10 @@ export class GymRepository {
       member_id: number | null;
       decline_reason: string;
     }>(
-      `SELECT s.id, s.branch_id, b.name AS branch_name, s.full_name, s.phone, s.email, s.plan_interest, s.note,
+      `SELECT s.id, s.branch_id, b.name AS branch_name, s.full_name, s.phone, s.email,
+              s.date_of_birth, s.address, s.medical_conditions, s.allergies,
+              s.emergency_contact_name, s.emergency_contact_phone,
+              s.plan_interest, s.note,
               s.status, s.created_at, s.handled_at, u.full_name AS handled_by_name, s.member_id, s.decline_reason,
               CASE WHEN s.photo <> '' THEN 'y' ELSE '' END AS photo
        FROM signup_requests s
@@ -527,7 +569,13 @@ export class GymRepository {
       fullName: r.full_name,
       phone: r.phone,
       email: r.email,
-      planInterest: r.plan_interest === "annual" ? "annual" : "monthly",
+      dateOfBirth: r.date_of_birth ?? "",
+      address: r.address ?? "",
+      medicalConditions: r.medical_conditions ?? "",
+      allergies: r.allergies ?? "",
+      emergencyContactName: r.emergency_contact_name ?? "",
+      emergencyContactPhone: r.emergency_contact_phone ?? "",
+      planInterest: parsePlanType(r.plan_interest),
       note: r.note,
       status: r.status as SignupStatus,
       hasPhoto: r.photo === "y",
@@ -556,12 +604,21 @@ export class GymRepository {
       full_name: string;
       phone: string;
       email: string;
+      date_of_birth: string;
+      address: string;
+      medical_conditions: string;
+      allergies: string;
+      emergency_contact_name: string;
+      emergency_contact_phone: string;
+      consent_at: string;
       plan_interest: string;
       note: string;
       status: string;
       photo: string;
     }>(
-      "SELECT id, branch_id, full_name, phone, email, plan_interest, note, status, photo FROM signup_requests WHERE id = $1",
+      `SELECT id, branch_id, full_name, phone, email, date_of_birth, address, medical_conditions, allergies,
+              emergency_contact_name, emergency_contact_phone, consent_at, plan_interest, note, status, photo
+       FROM signup_requests WHERE id = $1`,
       [id]
     );
     const row = rows[0];
@@ -621,6 +678,13 @@ export class GymRepository {
         fullName: row.full_name,
         phone: row.phone,
         email: row.email,
+        dateOfBirth: row.date_of_birth ?? "",
+        address: row.address ?? "",
+        medicalConditions: row.medical_conditions ?? "",
+        allergies: row.allergies ?? "",
+        emergencyContactName: row.emergency_contact_name ?? "",
+        emergencyContactPhone: row.emergency_contact_phone ?? "",
+        waiverAcceptedAt: row.consent_at ?? dateTimeStr,
         planType: input.planType,
         startsOn: input.startsOn,
         notes: row.note,
@@ -690,11 +754,23 @@ export class GymRepository {
           m.full_name,
           m.phone,
           m.email,
+          m.date_of_birth,
+          m.address,
+          m.medical_conditions,
+          m.allergies,
+          m.emergency_contact_name,
+          m.emergency_contact_phone,
+          m.waiver_accepted_at,
+          m.member_tier,
+          m.annual_enrolled_on,
+          m.annual_expires_on,
           m.joined_on,
           m.notes,
           latest.plan_type,
           latest.starts_on,
           latest.expires_on,
+          latest.sessions_total,
+          latest.sessions_remaining,
           COALESCE(cycles.cycle_count, 1) AS cycle_count,
           COALESCE(cycles.renewal_count, 0) AS renewal_count,
           att.last_checkin_at,
@@ -760,9 +836,10 @@ export class GymRepository {
     const attendance = await this.db.query<{
       id: number;
       checked_in_at: string;
+      checked_out_at: string;
       branch_name: string;
     }>(
-      `SELECT a.id, a.checked_in_at, b.name AS branch_name
+      `SELECT a.id, a.checked_in_at, a.checked_out_at, b.name AS branch_name
        FROM attendance_logs a
        INNER JOIN branches b ON b.id = a.branch_id
        WHERE a.member_id = $1
@@ -795,6 +872,17 @@ export class GymRepository {
     fullName: string;
     phone: string;
     email: string;
+    dateOfBirth?: string;
+    address?: string;
+    medicalConditions?: string;
+    allergies?: string;
+    emergencyContactName?: string;
+    emergencyContactPhone?: string;
+    waiverAcceptedAt?: string;
+    memberTier?: MemberTier;
+    annualEnrolledOn?: string;
+    annualExpiresOn?: string;
+    consumableSessions?: number | null;
     planType: PlanType;
     startsOn: string;
     notes: string;
@@ -807,22 +895,51 @@ export class GymRepository {
     const now = input.now ?? new Date();
     const { dateStr, dateTimeStr } = manilaTodayParts(now);
     if (input.startsOn && !isRealDate(input.startsOn)) throw new UserError("Enter a valid start date.");
+    const dob = (input.dateOfBirth ?? "").trim();
+    if (dob && !isRealDate(dob)) throw new UserError("Enter a valid date of birth or leave it blank.");
+    const annualEnrolled = (input.annualEnrolledOn ?? "").trim();
+    if (annualEnrolled && !isRealDate(annualEnrolled)) throw new UserError("Enter a valid annual enrollment date.");
+    const annualExpires = (input.annualExpiresOn ?? "").trim();
+    if (annualExpires && !isRealDate(annualExpires)) throw new UserError("Enter a valid annual validity date.");
+    const emPhone = (input.emergencyContactPhone ?? "").trim();
+    if (emPhone && !PHONE_PATTERN.test(emPhone)) throw new UserError("Emergency contact number contains invalid characters.");
+
     const startsOn = input.startsOn || dateStr;
-    const expiresOn = computeExpiry(startsOn, input.planType);
+    const planType = parsePlanType(input.planType);
+    const expiresOn = computeExpiry(startsOn, planType);
     const contact = cleanContact(input);
+    const tier = parseMemberTier(input.memberTier);
+    const sessionsTotal =
+      planType === "consumable"
+        ? Math.max(1, Math.min(365, Number(input.consumableSessions || 10)))
+        : null;
     await this.requireBranch(input.branchId);
     if (contact.phone) await this.assertPhoneFree(contact.phone, null);
 
     const placeholderCode = `NEW-${crypto.randomUUID()}`;
     const [created] = await this.db.query<{ id: number }>(
-      `INSERT INTO members (branch_id, member_code, full_name, phone, email, joined_on, notes, created_at)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING id`,
+      `INSERT INTO members (
+         branch_id, member_code, full_name, phone, email, date_of_birth, address, medical_conditions, allergies,
+         emergency_contact_name, emergency_contact_phone, waiver_accepted_at, member_tier,
+         annual_enrolled_on, annual_expires_on, joined_on, notes, created_at
+       )
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18) RETURNING id`,
       [
         input.branchId,
         placeholderCode,
         fullName.slice(0, 180),
         contact.phone,
         contact.email,
+        dob,
+        (input.address ?? "").trim().slice(0, 260),
+        (input.medicalConditions ?? "").trim().slice(0, 300),
+        (input.allergies ?? "").trim().slice(0, 240),
+        (input.emergencyContactName ?? "").trim().slice(0, 160),
+        emPhone.slice(0, 40),
+        (input.waiverAcceptedAt ?? "").trim().slice(0, 32),
+        tier,
+        annualEnrolled,
+        annualExpires,
         startsOn,
         input.notes.trim().slice(0, 500),
         dateTimeStr,
@@ -834,9 +951,9 @@ export class GymRepository {
     ]);
 
     await this.db.execute(
-      `INSERT INTO membership_cycles (member_id, plan_type, starts_on, expires_on, is_renewal, recorded_by, recorded_at)
-       VALUES ($1, $2, $3, $4, 0, $5, $6)`,
-      [created.id, input.planType, startsOn, expiresOn, input.recordedBy, dateTimeStr]
+      `INSERT INTO membership_cycles (member_id, plan_type, starts_on, expires_on, sessions_total, sessions_remaining, is_renewal, recorded_by, recorded_at)
+       VALUES ($1, $2, $3, $4, $5, $6, 0, $7, $8)`,
+      [created.id, planType, startsOn, expiresOn, sessionsTotal, sessionsTotal, input.recordedBy, dateTimeStr]
     );
 
     const snapshot = await this.findMemberSnapshot(Number(created.id), null, now);
@@ -851,6 +968,15 @@ export class GymRepository {
     fullName: string;
     phone: string;
     email: string;
+    dateOfBirth?: string;
+    address?: string;
+    medicalConditions?: string;
+    allergies?: string;
+    emergencyContactName?: string;
+    emergencyContactPhone?: string;
+    memberTier?: MemberTier;
+    annualEnrolledOn?: string;
+    annualExpiresOn?: string;
     notes: string;
     now?: Date;
   }): Promise<MemberSnapshot> {
@@ -860,19 +986,41 @@ export class GymRepository {
     const fullName = input.fullName.trim();
     if (!fullName) throw new UserError("Enter the member's full name.");
 
+    const dob = input.dateOfBirth !== undefined ? input.dateOfBirth.trim() : existing.dateOfBirth;
+    if (dob && !isRealDate(dob)) throw new UserError("Enter a valid date of birth or leave it blank.");
+    const annualEnrolled = input.annualEnrolledOn !== undefined ? input.annualEnrolledOn.trim() : existing.annualEnrolledOn;
+    if (annualEnrolled && !isRealDate(annualEnrolled)) throw new UserError("Enter a valid annual enrollment date.");
+    const annualExpires = input.annualExpiresOn !== undefined ? input.annualExpiresOn.trim() : existing.annualExpiresOn;
+    if (annualExpires && !isRealDate(annualExpires)) throw new UserError("Enter a valid annual validity date.");
+    const emPhone = input.emergencyContactPhone !== undefined ? input.emergencyContactPhone.trim() : existing.emergencyContactPhone;
+    if (emPhone && !PHONE_PATTERN.test(emPhone)) throw new UserError("Emergency contact number contains invalid characters.");
+
     const targetBranch = input.allowedBranchId !== null ? input.allowedBranchId : input.branchId;
     await this.requireBranch(targetBranch);
     const contact = cleanContact(input);
     if (contact.phone) await this.assertPhoneFree(contact.phone, input.memberId);
     await this.db.execute(
       `UPDATE members
-       SET branch_id = $1, full_name = $2, phone = $3, email = $4, notes = $5
-       WHERE id = $6`,
+       SET branch_id = $1, full_name = $2, phone = $3, email = $4,
+           date_of_birth = $5, address = $6, medical_conditions = $7, allergies = $8,
+           emergency_contact_name = $9, emergency_contact_phone = $10,
+           member_tier = $11, annual_enrolled_on = $12, annual_expires_on = $13,
+           notes = $14
+       WHERE id = $15`,
       [
         targetBranch,
         fullName.slice(0, 180),
         contact.phone,
         contact.email,
+        dob,
+        (input.address !== undefined ? input.address : existing.address).trim().slice(0, 260),
+        (input.medicalConditions !== undefined ? input.medicalConditions : existing.medicalConditions).trim().slice(0, 300),
+        (input.allergies !== undefined ? input.allergies : existing.allergies).trim().slice(0, 240),
+        (input.emergencyContactName !== undefined ? input.emergencyContactName : existing.emergencyContactName).trim().slice(0, 160),
+        emPhone.slice(0, 40),
+        input.memberTier !== undefined ? parseMemberTier(input.memberTier) : existing.memberTier,
+        annualEnrolled,
+        annualExpires,
         input.notes.trim().slice(0, 500),
         input.memberId,
       ]
@@ -887,6 +1035,7 @@ export class GymRepository {
     memberId: number;
     allowedBranchId: number | null;
     planType: PlanType;
+    consumableSessions?: number | null;
     recordedBy: number;
     now?: Date;
   }): Promise<{ member: MemberSnapshot; newExpiry: string }> {
@@ -907,13 +1056,18 @@ export class GymRepository {
       }
     }
 
+    const planType = parsePlanType(input.planType);
     const effectiveStart = existing.expiresOn > dateStr ? existing.expiresOn : dateStr;
-    const newExpiry = computeExpiry(effectiveStart, input.planType);
+    const newExpiry = computeExpiry(effectiveStart, planType);
+    const sessionsTotal =
+      planType === "consumable"
+        ? Math.max(1, Math.min(365, Number(input.consumableSessions || 10)))
+        : null;
 
     await this.db.execute(
-      `INSERT INTO membership_cycles (member_id, plan_type, starts_on, expires_on, is_renewal, recorded_by, recorded_at)
-       VALUES ($1, $2, $3, $4, 1, $5, $6)`,
-      [input.memberId, input.planType, effectiveStart, newExpiry, input.recordedBy, dateTimeStr]
+      `INSERT INTO membership_cycles (member_id, plan_type, starts_on, expires_on, sessions_total, sessions_remaining, is_renewal, recorded_by, recorded_at)
+       VALUES ($1, $2, $3, $4, $5, $6, 1, $7, $8)`,
+      [input.memberId, planType, effectiveStart, newExpiry, sessionsTotal, sessionsTotal, input.recordedBy, dateTimeStr]
     );
 
     const refreshed = await this.findMemberSnapshot(input.memberId, input.allowedBranchId, now);
@@ -999,14 +1153,46 @@ export class GymRepository {
     }
 
     await this.db.execute(
-      `INSERT INTO attendance_logs (member_id, branch_id, checked_in_at, checkin_date, checkin_hour, recorded_by)
-       VALUES ($1, $2, $3, $4, $5, $6)`,
+      `INSERT INTO attendance_logs (member_id, branch_id, checked_in_at, checked_out_at, checkin_date, checkin_hour, recorded_by)
+       VALUES ($1, $2, $3, '', $4, $5, $6)`,
       [memberId, before.branchId, dateTimeStr, dateStr, hour, recordedBy]
     );
+
+    if (before.planType === "consumable" && before.sessionsRemaining !== null && before.sessionsRemaining > 0) {
+      await this.db.execute(
+        `UPDATE membership_cycles
+         SET sessions_remaining = CASE WHEN sessions_remaining > 0 THEN sessions_remaining - 1 ELSE 0 END
+         WHERE id = (
+           SELECT id FROM membership_cycles WHERE member_id = $1 ORDER BY expires_on DESC, id DESC LIMIT 1
+         )`,
+        [memberId]
+      );
+    }
 
     const snapshot = await this.findMemberSnapshot(memberId, allowedBranchId, now);
     if (!snapshot) throw new UserError("Member lookup failed.");
     return { duplicate: false, member: snapshot };
+  }
+
+  async recordCheckout(
+    attendanceId: number,
+    allowedBranchId: number | null,
+    nowInput?: Date
+  ): Promise<{ id: number; checkedOutAt: string }> {
+    const rows = await this.db.query<{ id: number; branch_id: number; checked_out_at: string }>(
+      "SELECT id, branch_id, checked_out_at FROM attendance_logs WHERE id = $1",
+      [attendanceId]
+    );
+    const row = rows[0];
+    if (!row || (allowedBranchId !== null && Number(row.branch_id) !== allowedBranchId)) {
+      throw new UserError("Attendance record not found in your accessible branch.", 404);
+    }
+    if (row.checked_out_at) {
+      return { id: Number(row.id), checkedOutAt: row.checked_out_at };
+    }
+    const { dateTimeStr } = manilaTodayParts(nowInput ?? new Date());
+    await this.db.execute("UPDATE attendance_logs SET checked_out_at = $1 WHERE id = $2", [dateTimeStr, attendanceId]);
+    return { id: Number(row.id), checkedOutAt: dateTimeStr };
   }
 
   async kioskCheckin(
@@ -1162,11 +1348,16 @@ export class GymRepository {
       member_id: number;
       member_code: string;
       full_name: string;
+      member_tier: string;
+      plan_type: string;
       branch_id: number;
       branch_name: string;
       checked_in_at: string;
+      checked_out_at: string;
     }>(
-      `SELECT a.id, a.member_id, m.member_code, m.full_name, a.branch_id, b.name AS branch_name, a.checked_in_at
+      `SELECT a.id, a.member_id, m.member_code, m.full_name, m.member_tier,
+              COALESCE((SELECT mc.plan_type FROM membership_cycles mc WHERE mc.member_id = m.id ORDER BY mc.expires_on DESC, mc.id DESC LIMIT 1), 'monthly') AS plan_type,
+              a.branch_id, b.name AS branch_name, a.checked_in_at, a.checked_out_at
        FROM attendance_logs a
        INNER JOIN members m ON m.id = a.member_id
        INNER JOIN branches b ON b.id = a.branch_id
@@ -1219,6 +1410,9 @@ export class GymRepository {
         branchId: Number(r.branch_id),
         branchName: r.branch_name,
         checkedInAt: r.checked_in_at,
+        checkedOutAt: r.checked_out_at ?? "",
+        planType: parsePlanType(r.plan_type),
+        memberTier: parseMemberTier(r.member_tier),
       })),
     };
   }
@@ -1416,11 +1610,23 @@ export class GymRepository {
       "Member Code",
       "Full Name",
       "Branch",
-      "Phone",
-      "Email",
-      "Plan",
+      "Tier",
+      "Package",
       "Status",
       "Days Remaining",
+      "Sessions Left",
+      "Phone",
+      "Email",
+      "Date of Birth",
+      "Age",
+      "Address",
+      "Medical Conditions",
+      "Allergies",
+      "Emergency Contact",
+      "Emergency Phone",
+      "Annual Enrolled",
+      "Annual Validity",
+      "Waiver Accepted",
       "Joined On",
       "Cycle Start",
       "Expires On",
@@ -1433,11 +1639,23 @@ export class GymRepository {
       m.memberCode,
       m.fullName,
       m.branchName,
-      m.phone,
-      m.email,
-      m.planType,
+      memberTierLabel(m.memberTier),
+      planLabel(m.planType),
       m.state,
       m.daysRemaining,
+      m.sessionsRemaining ?? "",
+      m.phone,
+      m.email,
+      m.dateOfBirth,
+      m.age ?? "",
+      m.address,
+      m.medicalConditions,
+      m.allergies,
+      m.emergencyContactName,
+      m.emergencyContactPhone,
+      m.annualEnrolledOn,
+      m.annualExpiresOn,
+      m.waiverAcceptedAt,
       m.joinedOn,
       m.startsOn,
       m.expiresOn,
@@ -1456,11 +1674,15 @@ export class GymRepository {
 
     const rows = await this.db.query<{
       checked_in_at: string;
+      checked_out_at: string;
       branch_name: string;
       member_code: string;
       full_name: string;
+      member_tier: string;
+      plan_type: string;
     }>(
-      `SELECT a.checked_in_at, b.name AS branch_name, m.member_code, m.full_name
+      `SELECT a.checked_in_at, a.checked_out_at, b.name AS branch_name, m.member_code, m.full_name, m.member_tier,
+              COALESCE((SELECT mc.plan_type FROM membership_cycles mc WHERE mc.member_id = m.id ORDER BY mc.expires_on DESC, mc.id DESC LIMIT 1), 'monthly') AS plan_type
        FROM attendance_logs a
        INNER JOIN branches b ON b.id = a.branch_id
        INNER JOIN members m ON m.id = a.member_id
@@ -1471,8 +1693,16 @@ export class GymRepository {
     );
 
     return toCsv(
-      ["Checked In At", "Branch", "Member Code", "Full Name"],
-      rows.map((r) => [r.checked_in_at, r.branch_name, r.member_code, r.full_name])
+      ["Time In", "Time Out", "Branch", "Member Code", "Complete Name", "Status", "Package"],
+      rows.map((r) => [
+        r.checked_in_at,
+        r.checked_out_at || "",
+        r.branch_name,
+        r.member_code,
+        r.full_name,
+        memberTierLabel(parseMemberTier(r.member_tier)),
+        planLabel(parsePlanType(r.plan_type)),
+      ])
     );
   }
 
@@ -1481,7 +1711,13 @@ export class GymRepository {
     const [branches, users, members, cycles, attendance, templates, dispatches] = await Promise.all([
       this.db.query("SELECT * FROM branches ORDER BY id ASC"),
       this.db.query("SELECT id, email, full_name, role, branch_id, is_active, created_at FROM users ORDER BY id ASC"),
-      this.db.query("SELECT id, branch_id, member_code, full_name, phone, email, joined_on, notes, created_at FROM members ORDER BY id ASC"),
+      this.db.query(
+        `SELECT id, branch_id, member_code, full_name, phone, email, date_of_birth, address,
+                medical_conditions, allergies, emergency_contact_name, emergency_contact_phone,
+                waiver_accepted_at, member_tier, annual_enrolled_on, annual_expires_on,
+                joined_on, notes, created_at
+         FROM members ORDER BY id ASC`
+      ),
       this.db.query("SELECT * FROM membership_cycles ORDER BY id ASC"),
       this.db.query("SELECT * FROM attendance_logs ORDER BY id ASC"),
       this.db.query("SELECT * FROM message_templates ORDER BY trigger_type ASC"),

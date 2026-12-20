@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { resolveAllowedBranchId } from "@/lib/auth";
 import { getDb } from "@/lib/db";
-import type { PlanType } from "@/lib/domain";
+import { parseMemberTier, parsePlanType } from "@/lib/domain";
 import { GymRepository } from "@/lib/repository";
 import { getSession } from "@/lib/session";
 import { apiFailure, readJson } from "@/lib/http";
@@ -27,6 +27,17 @@ export async function POST(request: Request) {
       fullName?: string;
       phone?: string;
       email?: string;
+      dateOfBirth?: string;
+      address?: string;
+      medicalConditions?: string;
+      allergies?: string;
+      emergencyContactName?: string;
+      emergencyContactPhone?: string;
+      memberTier?: string;
+      annualEnrolledOn?: string;
+      annualExpiresOn?: string;
+      consumableSessions?: number;
+      waiverAccepted?: boolean;
       planType?: string;
       startsOn?: string;
       notes?: string;
@@ -40,12 +51,23 @@ export async function POST(request: Request) {
         ? Number(body.branchId || defaultBranchId)
         : (session.branchId ?? defaultBranchId);
 
-    const planType: PlanType = body.planType === "annual" ? "annual" : "monthly";
+    const planType = parsePlanType(body.planType);
     const member = await repo.registerMember({
       branchId: targetBranch,
       fullName: String(body.fullName ?? ""),
       phone: String(body.phone ?? ""),
       email: String(body.email ?? ""),
+      dateOfBirth: String(body.dateOfBirth ?? ""),
+      address: String(body.address ?? ""),
+      medicalConditions: String(body.medicalConditions ?? ""),
+      allergies: String(body.allergies ?? ""),
+      emergencyContactName: String(body.emergencyContactName ?? ""),
+      emergencyContactPhone: String(body.emergencyContactPhone ?? ""),
+      memberTier: parseMemberTier(body.memberTier),
+      annualEnrolledOn: String(body.annualEnrolledOn ?? ""),
+      annualExpiresOn: String(body.annualExpiresOn ?? ""),
+      consumableSessions: body.consumableSessions !== undefined ? Number(body.consumableSessions) : null,
+      waiverAcceptedAt: body.waiverAccepted ? new Date().toISOString().slice(0, 19).replace("T", " ") : "",
       planType,
       startsOn: String(body.startsOn ?? ""),
       notes: String(body.notes ?? ""),

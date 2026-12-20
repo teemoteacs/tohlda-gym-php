@@ -246,6 +246,138 @@ async function main() {
   const byPhone = await repo.findMemberForLogin("0917 000 1122");
   check(looked !== null && byPhone !== null && looked.id === byPhone.id, "Code and phone resolve to the same member for throttling");
 
+  // TOHLDA paper form fields, 5 packages, consumable sessions, waiver, and Daily Log Time Out
+  const fullProfile = await repo.registerMember({
+    branchId: 1,
+    fullName: "Marco Bautista",
+    phone: "09178889900",
+    email: "marco.b@example.ph",
+    dateOfBirth: "1996-05-14",
+    address: "123 Rizal St., Makati",
+    medicalConditions: "Mild asthma",
+    allergies: "Peanuts",
+    emergencyContactName: "Liza Bautista",
+    emergencyContactPhone: "09178889901",
+    waiverAcceptedAt: "2026-12-01 09:00:00",
+    memberTier: "non_member",
+    annualEnrolledOn: "2026-01-10",
+    annualExpiresOn: "2027-01-10",
+    planType: "quarterly",
+    startsOn: "2026-12-01",
+    notes: "Paper registration form test",
+    recordedBy: staff1!.id,
+  });
+  check(
+    fullProfile.planType === "quarterly" &&
+      fullProfile.expiresOn === "2027-03-01" &&
+      fullProfile.dateOfBirth === "1996-05-14" &&
+      fullProfile.age !== null &&
+      fullProfile.age >= 29 &&
+      fullProfile.address === "123 Rizal St., Makati" &&
+      fullProfile.medicalConditions === "Mild asthma" &&
+      fullProfile.allergies === "Peanuts" &&
+      fullProfile.emergencyContactName === "Liza Bautista" &&
+      fullProfile.emergencyContactPhone === "09178889901" &&
+      fullProfile.memberTier === "non_member" &&
+      fullProfile.annualEnrolledOn === "2026-01-10" &&
+      fullProfile.annualExpiresOn === "2027-01-10" &&
+      fullProfile.waiverAcceptedAt !== "",
+    "Full TOHLDA registration form fields and 3 Months package round-trip accurately"
+  );
+
+  const semi = await repo.registerMember({
+    branchId: 1,
+    fullName: "Carla Santos",
+    phone: "09178889902",
+    email: "",
+    planType: "semiannual",
+    startsOn: "2026-12-01",
+    notes: "",
+    recordedBy: staff1!.id,
+  });
+  check(semi.planType === "semiannual" && semi.expiresOn === "2027-06-01", "6 Months package computes +6 months expiry");
+
+  const consumableMember = await repo.registerMember({
+    branchId: 1,
+    fullName: "Paolo Reyes",
+    phone: "09178889903",
+    email: "",
+    planType: "consumable",
+    consumableSessions: 2,
+    startsOn: "2026-12-18",
+    notes: "",
+    recordedBy: staff1!.id,
+  });
+  check(
+    consumableMember.planType === "consumable" &&
+      consumableMember.sessionsTotal === 2 &&
+      consumableMember.sessionsRemaining === 2 &&
+      consumableMember.state === "active",
+    "Consumable package initializes session count and active state"
+  );
+
+  const c1 = await repo.recordCheckin({
+    query: consumableMember.memberCode,
+    allowedBranchId: 1,
+    recordedBy: staff1!.id,
+    now: new Date("2026-12-20T09:00:00+08:00"),
+  });
+  check(c1.member.sessionsRemaining === 1 && c1.member.state === "active", "Consumable check-in decrements remaining sessions");
+
+  const c2 = await repo.recordCheckin({
+    query: consumableMember.memberCode,
+    allowedBranchId: 1,
+    recordedBy: staff1!.id,
+    now: new Date("2026-12-20T11:00:00+08:00"),
+  });
+  check(c2.member.sessionsRemaining === 0 && c2.member.state === "expired", "Consumable package expires when remaining sessions hit 0");
+
+  const detailBeforeOut = await repo.getMemberDetail(consumableMember.id, 1);
+  const latestAttId = detailBeforeOut?.attendance[0]?.id;
+  check(typeof latestAttId === "number" && detailBeforeOut?.attendance[0]?.checked_out_at === "", "Attendance check-in starts with blank Time Out");
+  check(await rejects(() => repo.recordCheckout(latestAttId!, 2)), "Branch 2 staff cannot record Time Out for a Branch 1 log");
+  const outRes = await repo.recordCheckout(latestAttId!, 1, new Date("2026-12-20T12:30:00+08:00"));
+  check(outRes.checkedOutAt === "2026-12-20 12:30:00", "Daily Log Time Out records checkout timestamp");
+  const attCsv = await repo.exportAttendanceCsv(1);
+  check(attCsv.includes("Time Out") && attCsv.includes("2026-12-20 12:30:00"), "Attendance CSV export includes Time Out column and value");
+
+  const membersCsv2 = await repo.exportMembersCsv(1);
+  check(
+    membersCsv2.includes("Date of Birth") &&
+      membersCsv2.includes("Emergency Contact") &&
+      membersCsv2.includes("Waiver Accepted") &&
+      membersCsv2.includes("123 Rizal St., Makati"),
+    "Members CSV export includes TOHLDA registration profile columns"
+  );
+
+  const kioskFullId = await repo.createSignupRequest({
+    ...signupBase,
+    fullName: "Bea Alonzo",
+    phone: "09178889910",
+    dateOfBirth: "1998-08-20",
+    address: "456 Ayala Ave., Makati",
+    medicalConditions: "None",
+    allergies: "Dust",
+    emergencyContactName: "Ana Alonzo",
+    emergencyContactPhone: "09178889911",
+    planInterest: "semiannual",
+  });
+  const approvedFull = await repo.approveSignup({
+    id: kioskFullId,
+    allowedBranchId: 1,
+    planType: "semiannual",
+    startsOn: "2026-12-20",
+    staffId: staff1!.id,
+  });
+  check(
+    approvedFull.member.dateOfBirth === "1998-08-20" &&
+      approvedFull.member.address === "456 Ayala Ave., Makati" &&
+      approvedFull.member.allergies === "Dust" &&
+      approvedFull.member.emergencyContactName === "Ana Alonzo" &&
+      approvedFull.member.waiverAcceptedAt !== "",
+    "Approving a kiosk sign-up copies DOB, address, medical, emergency contact, and waiver timestamp"
+  );
+
   const cssFiles = [
     path.join(process.cwd(), "public", "assets", "app.css"),
     ...fs

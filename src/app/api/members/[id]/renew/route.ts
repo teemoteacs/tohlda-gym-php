@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { getDb } from "@/lib/db";
-import type { PlanType } from "@/lib/domain";
+import { parsePlanType } from "@/lib/domain";
 import { GymRepository } from "@/lib/repository";
 import { getSession } from "@/lib/session";
 import { apiFailure, readJson } from "@/lib/http";
@@ -19,14 +19,15 @@ export async function POST(
   }
 
   try {
-    const body = await readJson<{ planType?: string }>(request);
-    const planType: PlanType = body.planType === "annual" ? "annual" : "monthly";
+    const body = await readJson<{ planType?: string; consumableSessions?: number }>(request);
+    const planType = parsePlanType(body.planType);
     const allowedBranch = session.role === "admin" ? null : session.branchId;
     const repo = new GymRepository(await getDb());
     const result = await repo.renewMember({
       memberId,
       allowedBranchId: allowedBranch,
       planType,
+      consumableSessions: body.consumableSessions !== undefined ? Number(body.consumableSessions) : null,
       recordedBy: session.id,
     });
     return NextResponse.json(result);

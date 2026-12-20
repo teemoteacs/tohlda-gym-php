@@ -31,6 +31,12 @@ export async function POST(request: Request) {
       fullName?: unknown;
       phone?: unknown;
       email?: unknown;
+      dateOfBirth?: unknown;
+      address?: unknown;
+      medicalConditions?: unknown;
+      allergies?: unknown;
+      emergencyContactName?: unknown;
+      emergencyContactPhone?: unknown;
       planInterest?: unknown;
       note?: unknown;
       photo?: unknown;
@@ -41,6 +47,12 @@ export async function POST(request: Request) {
       fullName: String(body.fullName ?? ""),
       phone: String(body.phone ?? ""),
       email: String(body.email ?? ""),
+      dateOfBirth: String(body.dateOfBirth ?? ""),
+      address: String(body.address ?? ""),
+      medicalConditions: String(body.medicalConditions ?? ""),
+      allergies: String(body.allergies ?? ""),
+      emergencyContactName: String(body.emergencyContactName ?? ""),
+      emergencyContactPhone: String(body.emergencyContactPhone ?? ""),
       planInterest: String(body.planInterest ?? "monthly"),
       note: String(body.note ?? ""),
       photo: String(body.photo ?? ""),

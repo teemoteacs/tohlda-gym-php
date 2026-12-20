@@ -45,6 +45,16 @@ CREATE TABLE IF NOT EXISTS members (
   full_name VARCHAR(180) NOT NULL,
   phone VARCHAR(40) NOT NULL DEFAULT '',
   email VARCHAR(190) NOT NULL DEFAULT '',
+  date_of_birth VARCHAR(10) NOT NULL DEFAULT '',
+  address VARCHAR(260) NOT NULL DEFAULT '',
+  medical_conditions VARCHAR(300) NOT NULL DEFAULT '',
+  allergies VARCHAR(240) NOT NULL DEFAULT '',
+  emergency_contact_name VARCHAR(160) NOT NULL DEFAULT '',
+  emergency_contact_phone VARCHAR(40) NOT NULL DEFAULT '',
+  waiver_accepted_at VARCHAR(32) NOT NULL DEFAULT '',
+  member_tier VARCHAR(16) NOT NULL DEFAULT 'member' CHECK (member_tier IN ('member', 'non_member')),
+  annual_enrolled_on VARCHAR(10) NOT NULL DEFAULT '',
+  annual_expires_on VARCHAR(10) NOT NULL DEFAULT '',
   joined_on VARCHAR(10) NOT NULL,
   notes VARCHAR(500) NOT NULL DEFAULT '',
   pin_hash TEXT NOT NULL DEFAULT '',
@@ -58,6 +68,12 @@ CREATE TABLE IF NOT EXISTS signup_requests (
   full_name VARCHAR(180) NOT NULL,
   phone VARCHAR(40) NOT NULL DEFAULT '',
   email VARCHAR(190) NOT NULL DEFAULT '',
+  date_of_birth VARCHAR(10) NOT NULL DEFAULT '',
+  address VARCHAR(260) NOT NULL DEFAULT '',
+  medical_conditions VARCHAR(300) NOT NULL DEFAULT '',
+  allergies VARCHAR(240) NOT NULL DEFAULT '',
+  emergency_contact_name VARCHAR(160) NOT NULL DEFAULT '',
+  emergency_contact_phone VARCHAR(40) NOT NULL DEFAULT '',
   plan_interest VARCHAR(16) NOT NULL DEFAULT 'monthly',
   note VARCHAR(300) NOT NULL DEFAULT '',
   photo TEXT NOT NULL DEFAULT '',
@@ -80,9 +96,11 @@ CREATE TABLE IF NOT EXISTS app_settings (
 CREATE TABLE IF NOT EXISTS membership_cycles (
   id SERIAL PRIMARY KEY,
   member_id INTEGER NOT NULL REFERENCES members(id) ON DELETE CASCADE,
-  plan_type VARCHAR(16) NOT NULL CHECK (plan_type IN ('monthly', 'annual')),
+  plan_type VARCHAR(16) NOT NULL CHECK (plan_type IN ('monthly', 'quarterly', 'semiannual', 'annual', 'consumable')),
   starts_on VARCHAR(10) NOT NULL,
   expires_on VARCHAR(10) NOT NULL,
+  sessions_total INTEGER,
+  sessions_remaining INTEGER,
   is_renewal INTEGER NOT NULL DEFAULT 0,
   recorded_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
   recorded_at VARCHAR(32) NOT NULL
@@ -95,6 +113,7 @@ CREATE TABLE IF NOT EXISTS attendance_logs (
   member_id INTEGER NOT NULL REFERENCES members(id) ON DELETE CASCADE,
   branch_id INTEGER NOT NULL REFERENCES branches(id) ON DELETE RESTRICT,
   checked_in_at VARCHAR(32) NOT NULL,
+  checked_out_at VARCHAR(32) NOT NULL DEFAULT '',
   checkin_date VARCHAR(10) NOT NULL,
   checkin_hour INTEGER NOT NULL,
   recorded_by INTEGER REFERENCES users(id) ON DELETE SET NULL
@@ -244,22 +263,37 @@ async function initializeSchemaAndSeed(adapter: DbAdapter, demo: boolean): Promi
     await adapter.execute(statement);
   }
 
-  try {
-    await adapter.query("SELECT pin_hash FROM members LIMIT 1");
-  } catch {
-    await adapter.execute("ALTER TABLE members ADD COLUMN pin_hash TEXT NOT NULL DEFAULT ''");
-  }
+  const columnMigrations: Array<[string, string, string]> = [
+    ["members", "pin_hash", "TEXT NOT NULL DEFAULT ''"],
+    ["users", "session_version", "INTEGER NOT NULL DEFAULT 1"],
+    ["members", "photo", "TEXT NOT NULL DEFAULT ''"],
+    ["members", "date_of_birth", "VARCHAR(10) NOT NULL DEFAULT ''"],
+    ["members", "address", "VARCHAR(260) NOT NULL DEFAULT ''"],
+    ["members", "medical_conditions", "VARCHAR(300) NOT NULL DEFAULT ''"],
+    ["members", "allergies", "VARCHAR(240) NOT NULL DEFAULT ''"],
+    ["members", "emergency_contact_name", "VARCHAR(160) NOT NULL DEFAULT ''"],
+    ["members", "emergency_contact_phone", "VARCHAR(40) NOT NULL DEFAULT ''"],
+    ["members", "waiver_accepted_at", "VARCHAR(32) NOT NULL DEFAULT ''"],
+    ["members", "member_tier", "VARCHAR(16) NOT NULL DEFAULT 'member'"],
+    ["members", "annual_enrolled_on", "VARCHAR(10) NOT NULL DEFAULT ''"],
+    ["members", "annual_expires_on", "VARCHAR(10) NOT NULL DEFAULT ''"],
+    ["signup_requests", "date_of_birth", "VARCHAR(10) NOT NULL DEFAULT ''"],
+    ["signup_requests", "address", "VARCHAR(260) NOT NULL DEFAULT ''"],
+    ["signup_requests", "medical_conditions", "VARCHAR(300) NOT NULL DEFAULT ''"],
+    ["signup_requests", "allergies", "VARCHAR(240) NOT NULL DEFAULT ''"],
+    ["signup_requests", "emergency_contact_name", "VARCHAR(160) NOT NULL DEFAULT ''"],
+    ["signup_requests", "emergency_contact_phone", "VARCHAR(40) NOT NULL DEFAULT ''"],
+    ["membership_cycles", "sessions_total", "INTEGER"],
+    ["membership_cycles", "sessions_remaining", "INTEGER"],
+    ["attendance_logs", "checked_out_at", "VARCHAR(32) NOT NULL DEFAULT ''"],
+  ];
 
-  try {
-    await adapter.query("SELECT session_version FROM users LIMIT 1");
-  } catch {
-    await adapter.execute("ALTER TABLE users ADD COLUMN session_version INTEGER NOT NULL DEFAULT 1");
-  }
-
-  try {
-    await adapter.query("SELECT photo FROM members LIMIT 1");
-  } catch {
-    await adapter.execute("ALTER TABLE members ADD COLUMN photo TEXT NOT NULL DEFAULT ''");
+  for (const [table, col, ddl] of columnMigrations) {
+    try {
+      await adapter.query(`SELECT ${col} FROM ${table} LIMIT 1`);
+    } catch {
+      await adapter.execute(`ALTER TABLE ${table} ADD COLUMN ${col} ${ddl}`);
+    }
   }
 
   const { dateStr, dateTimeStr } = manilaTodayParts();

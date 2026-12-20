@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { getDb } from "@/lib/db";
-import type { PlanType } from "@/lib/domain";
+import { parsePlanType } from "@/lib/domain";
 import { apiFailure, readJson, requireSession } from "@/lib/http";
 import { GymRepository } from "@/lib/repository";
 
@@ -30,7 +30,7 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
       return NextResponse.json({ ok: true });
     }
     if (body.action === "approve") {
-      const planType: PlanType = body.planType === "annual" ? "annual" : "monthly";
+      const planType = parsePlanType(body.planType);
       const result = await repo.approveSignup({
         id,
         allowedBranchId,

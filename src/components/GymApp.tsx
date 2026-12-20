@@ -6,7 +6,9 @@ import {
   type Branch,
   type DispatchLog,
   type MemberSnapshot,
+  type MemberTier,
   type MessageTemplate,
+  PLAN_OPTIONS,
   type PlanType,
   type SessionUser,
   type StaffAccount,
@@ -16,6 +18,10 @@ import {
   formatShortDate,
   isCurrentlyValid,
   isDueForRenewal,
+  memberTierLabel,
+  parseMemberTier,
+  parsePlanType,
+  planLabel as domainPlanLabel,
   plural,
   stateLabel,
   stateTone,
@@ -53,7 +59,7 @@ interface MemberDetailData {
     is_renewal: number;
     recorded_at: string;
   }>;
-  attendance: Array<{ id: number; checked_in_at: string; branch_name: string }>;
+  attendance: Array<{ id: number; checked_in_at: string; checked_out_at?: string; branch_name: string }>;
   notifications: Array<{
     id: number;
     trigger_type: string;
@@ -130,11 +136,23 @@ export function GymApp({
   const signupOpenRef = useRef<number | null>(null);
   const signupSeq = useRef(0);
 
+  const [renewSessions, setRenewSessions] = useState(10);
   const [regForm, setRegForm] = useState({
     branchId: initialBranchId ?? initialBranches[0]?.id ?? 1,
     fullName: "",
     phone: "",
     email: "",
+    dateOfBirth: "",
+    address: "",
+    medicalConditions: "",
+    allergies: "",
+    emergencyContactName: "",
+    emergencyContactPhone: "",
+    memberTier: "member" as MemberTier,
+    annualEnrolledOn: "",
+    annualExpiresOn: "",
+    consumableSessions: 10,
+    waiverAccepted: true,
     planType: "monthly" as PlanType,
     startsOn: todayDateStr,
     notes: "",
@@ -145,6 +163,15 @@ export function GymApp({
     fullName: "",
     phone: "",
     email: "",
+    dateOfBirth: "",
+    address: "",
+    medicalConditions: "",
+    allergies: "",
+    emergencyContactName: "",
+    emergencyContactPhone: "",
+    memberTier: "member" as MemberTier,
+    annualEnrolledOn: "",
+    annualExpiresOn: "",
     notes: "",
   });
 
@@ -454,6 +481,17 @@ export function GymApp({
         fullName: "",
         phone: "",
         email: "",
+        dateOfBirth: "",
+        address: "",
+        medicalConditions: "",
+        allergies: "",
+        emergencyContactName: "",
+        emergencyContactPhone: "",
+        memberTier: "member",
+        annualEnrolledOn: "",
+        annualExpiresOn: "",
+        consumableSessions: 10,
+        waiverAccepted: true,
         planType: "monthly",
         startsOn: todayDateStr,
         notes: "",
@@ -480,7 +518,10 @@ export function GymApp({
       const { res, data } = await api<{ error?: string; member?: MemberSnapshot; newExpiry?: string }>(`/api/members/${renewTarget.id}/renew`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ planType: renewPlan }),
+        body: JSON.stringify({
+          planType: renewPlan,
+          consumableSessions: renewPlan === "consumable" ? renewSessions : undefined,
+        }),
       });
       if (!res.ok || !data.member) {
         setNotice({ type: "error", message: data.error || "Renewal failed." });
@@ -508,8 +549,35 @@ export function GymApp({
       fullName: m.fullName,
       phone: m.phone,
       email: m.email,
+      dateOfBirth: m.dateOfBirth,
+      address: m.address,
+      medicalConditions: m.medicalConditions,
+      allergies: m.allergies,
+      emergencyContactName: m.emergencyContactName,
+      emergencyContactPhone: m.emergencyContactPhone,
+      memberTier: m.memberTier,
+      annualEnrolledOn: m.annualEnrolledOn,
+      annualExpiresOn: m.annualExpiresOn,
       notes: m.notes,
     });
+  }
+
+  async function handleCheckout(attendanceId: number) {
+    setBusy(true);
+    try {
+      const { res, data } = await api<{ error?: string; checkedOutAt?: string }>(
+        `/api/attendance/${attendanceId}/checkout`,
+        { method: "POST" }
+      );
+      if (!res.ok) {
+        setNotice({ type: "error", message: data.error || "Could not record time out." });
+        return;
+      }
+      setNotice({ type: "success", message: `Recorded time out at ${data.checkedOutAt?.slice(11, 16) ?? "now"}.` });
+      await refreshAll();
+    } finally {
+      setBusy(false);
+    }
   }
 
   async function handleEditSave(e: FormEvent) {
@@ -1349,7 +1417,9 @@ export function GymApp({
                               </span>
                             </td>
                             <td className="m-plan" data-label="Plan">
-                              {m.planType === "annual" ? "Annual" : "Monthly"}
+                              {domainPlanLabel(m.planType)}
+                              {m.planType === "consumable" && m.sessionsRemaining !== null ? ` (${m.sessionsRemaining} left)` : ""}
+                              {m.memberTier === "non_member" ? " · Non-Member" : ""}
                               {branchId === null ? ` · ${m.branchName.replace(/\s*\(.*\)$/, "")}` : ""}
                             </td>
                             <td className="m-ends tabular" data-label="Ends">
@@ -1441,7 +1511,10 @@ export function GymApp({
                     <ul className="attlog-list" aria-label="Today's check-ins, newest first">
                       {dashboard.todayCheckins.map((log) => (
                         <li key={log.id} className="attlog-row">
-                          <span className="attlog-time tabular">{log.checkedInAt.slice(11, 16)}</span>
+                          <span className="attlog-time tabular">
+                            {log.checkedInAt.slice(11, 16)}
+                            {log.checkedOutAt ? ` – ${log.checkedOutAt.slice(11, 16)}` : ""}
+                          </span>
                           <span className="attlog-who">
                             <button
                               type="button"
@@ -1453,10 +1526,24 @@ export function GymApp({
                             </button>
                             <span className="row-sub tabular">
                               {log.memberCode}
+                              {" · "}
+                              {memberTierLabel(log.memberTier)} · {domainPlanLabel(log.planType)}
                               {showBranch ? ` · ${log.branchName}` : ""}
                             </span>
                           </span>
-                          <span className="attlog-mark">{doorMark(snapById.get(log.memberId))}</span>
+                          <span className="attlog-mark" style={{ display: "inline-flex", alignItems: "center", gap: 8 }}>
+                            {doorMark(snapById.get(log.memberId))}
+                            {!log.checkedOutAt && (
+                              <button
+                                type="button"
+                                className="btn btn-secondary btn-sm"
+                                disabled={busy}
+                                onClick={() => handleCheckout(log.id)}
+                              >
+                                Time out
+                              </button>
+                            )}
+                          </span>
                         </li>
                       ))}
                     </ul>
@@ -1807,19 +1894,42 @@ export function GymApp({
                 </div>
               )}
               <div className="form-field">
-                <label htmlFor={`${fid}-membership-plan-0`}>Membership plan</label>
+                <label htmlFor={`${fid}-membership-plan-0`}>Package</label>
                 <select id={`${fid}-membership-plan-0`}
                   value={regForm.planType}
                   onChange={(e) =>
-                    setRegForm({ ...regForm, planType: e.target.value === "annual" ? "annual" : "monthly" })
+                    setRegForm({ ...regForm, planType: parsePlanType(e.target.value) })
                   }
                 >
-                  <option value="monthly">Monthly (+1 month)</option>
-                  <option value="annual">Annual (+1 year)</option>
+                  {PLAN_OPTIONS.map((opt) => (
+                    <option key={opt.value} value={opt.value}>{opt.label}</option>
+                  ))}
                 </select>
               </div>
               <div className="form-field">
-                <label htmlFor={`${fid}-mobile-number-0`}>Mobile number</label>
+                <label htmlFor={`${fid}-member-tier-0`}>Member status</label>
+                <select id={`${fid}-member-tier-0`}
+                  value={regForm.memberTier}
+                  onChange={(e) => setRegForm({ ...regForm, memberTier: parseMemberTier(e.target.value) })}
+                >
+                  <option value="member">Member (M)</option>
+                  <option value="non_member">Non-Member (NM)</option>
+                </select>
+              </div>
+              {regForm.planType === "consumable" && (
+                <div className="form-field">
+                  <label htmlFor={`${fid}-sessions-0`}>Consumable sessions</label>
+                  <input id={`${fid}-sessions-0`}
+                    type="number"
+                    min={1}
+                    max={365}
+                    value={regForm.consumableSessions}
+                    onChange={(e) => setRegForm({ ...regForm, consumableSessions: Number(e.target.value) || 10 })}
+                  />
+                </div>
+              )}
+              <div className="form-field">
+                <label htmlFor={`${fid}-mobile-number-0`}>Contact no.</label>
                 <input id={`${fid}-mobile-number-0`}
                   type="tel"
                   value={regForm.phone}
@@ -1828,7 +1938,7 @@ export function GymApp({
                 />
               </div>
               <div className="form-field">
-                <label htmlFor={`${fid}-email-address-for-remind-0`}>Email address (for reminders)</label>
+                <label htmlFor={`${fid}-email-address-for-remind-0`}>Email address</label>
                 <input id={`${fid}-email-address-for-remind-0`}
                   type="email"
                   value={regForm.email}
@@ -1837,7 +1947,15 @@ export function GymApp({
                 />
               </div>
               <div className="form-field">
-                <label htmlFor={`${fid}-start-date-0`}>Start date</label>
+                <label htmlFor={`${fid}-dob-0`}>Date of birth</label>
+                <input id={`${fid}-dob-0`}
+                  type="date"
+                  value={regForm.dateOfBirth}
+                  onChange={(e) => setRegForm({ ...regForm, dateOfBirth: e.target.value })}
+                />
+              </div>
+              <div className="form-field">
+                <label htmlFor={`${fid}-start-date-0`}>Membership date</label>
                 <input id={`${fid}-start-date-0`}
                   type="date"
                   required
@@ -1846,13 +1964,82 @@ export function GymApp({
                 />
               </div>
               <div className="form-field is-full">
+                <label htmlFor={`${fid}-address-0`}>Address</label>
+                <input id={`${fid}-address-0`}
+                  type="text"
+                  value={regForm.address}
+                  onChange={(e) => setRegForm({ ...regForm, address: e.target.value })}
+                  placeholder="Street, Barangay, City"
+                />
+              </div>
+              <div className="form-field">
+                <label htmlFor={`${fid}-medical-0`}>Medical conditions</label>
+                <input id={`${fid}-medical-0`}
+                  type="text"
+                  value={regForm.medicalConditions}
+                  onChange={(e) => setRegForm({ ...regForm, medicalConditions: e.target.value })}
+                  placeholder="None or specify"
+                />
+              </div>
+              <div className="form-field">
+                <label htmlFor={`${fid}-allergies-0`}>Allergies</label>
+                <input id={`${fid}-allergies-0`}
+                  type="text"
+                  value={regForm.allergies}
+                  onChange={(e) => setRegForm({ ...regForm, allergies: e.target.value })}
+                  placeholder="None or specify"
+                />
+              </div>
+              <div className="form-field">
+                <label htmlFor={`${fid}-em-name-0`}>Emergency contact name</label>
+                <input id={`${fid}-em-name-0`}
+                  type="text"
+                  value={regForm.emergencyContactName}
+                  onChange={(e) => setRegForm({ ...regForm, emergencyContactName: e.target.value })}
+                />
+              </div>
+              <div className="form-field">
+                <label htmlFor={`${fid}-em-phone-0`}>Emergency contact no.</label>
+                <input id={`${fid}-em-phone-0`}
+                  type="tel"
+                  value={regForm.emergencyContactPhone}
+                  onChange={(e) => setRegForm({ ...regForm, emergencyContactPhone: e.target.value })}
+                />
+              </div>
+              <div className="form-field">
+                <label htmlFor={`${fid}-annual-enrolled-0`}>Annual card enrolled (optional)</label>
+                <input id={`${fid}-annual-enrolled-0`}
+                  type="date"
+                  value={regForm.annualEnrolledOn}
+                  onChange={(e) => setRegForm({ ...regForm, annualEnrolledOn: e.target.value })}
+                />
+              </div>
+              <div className="form-field">
+                <label htmlFor={`${fid}-annual-valid-0`}>Annual card validity (optional)</label>
+                <input id={`${fid}-annual-valid-0`}
+                  type="date"
+                  value={regForm.annualExpiresOn}
+                  onChange={(e) => setRegForm({ ...regForm, annualExpiresOn: e.target.value })}
+                />
+              </div>
+              <div className="form-field is-full">
                 <label htmlFor={`${fid}-notes-0`}>Notes</label>
                 <input id={`${fid}-notes-0`}
                   type="text"
                   value={regForm.notes}
                   onChange={(e) => setRegForm({ ...regForm, notes: e.target.value })}
-                  placeholder="Locker number or fitness notes"
+                  placeholder="Locker number or remarks"
                 />
+              </div>
+              <div className="form-field is-full">
+                <label style={{ display: "inline-flex", alignItems: "center", gap: 8, fontSize: 13 }}>
+                  <input
+                    type="checkbox"
+                    checked={regForm.waiverAccepted}
+                    onChange={(e) => setRegForm({ ...regForm, waiverAccepted: e.target.checked })}
+                  />
+                  <span>Member signed the TOHLDA Waiver &amp; Release Form</span>
+                </label>
               </div>
               <div className="form-field is-full" style={{ flexDirection: "row", justifyContent: "flex-end", gap: 8 }}>
                 <button type="button" className="btn btn-secondary" onClick={() => setShowRegister(false)}>
@@ -1909,6 +2096,80 @@ export function GymApp({
                   onChange={(e) => setEditForm({ ...editForm, email: e.target.value })}
                 />
               </div>
+              <div className="form-field">
+                <label htmlFor={`${fid}-edit-dob`}>Date of birth</label>
+                <input id={`${fid}-edit-dob`}
+                  type="date"
+                  value={editForm.dateOfBirth}
+                  onChange={(e) => setEditForm({ ...editForm, dateOfBirth: e.target.value })}
+                />
+              </div>
+              <div className="form-field">
+                <label htmlFor={`${fid}-edit-tier`}>Member status</label>
+                <select id={`${fid}-edit-tier`}
+                  value={editForm.memberTier}
+                  onChange={(e) => setEditForm({ ...editForm, memberTier: parseMemberTier(e.target.value) })}
+                >
+                  <option value="member">Member (M)</option>
+                  <option value="non_member">Non-Member (NM)</option>
+                </select>
+              </div>
+              <div className="form-field is-full">
+                <label htmlFor={`${fid}-edit-address`}>Address</label>
+                <input id={`${fid}-edit-address`}
+                  type="text"
+                  value={editForm.address}
+                  onChange={(e) => setEditForm({ ...editForm, address: e.target.value })}
+                />
+              </div>
+              <div className="form-field">
+                <label htmlFor={`${fid}-edit-med`}>Medical conditions</label>
+                <input id={`${fid}-edit-med`}
+                  type="text"
+                  value={editForm.medicalConditions}
+                  onChange={(e) => setEditForm({ ...editForm, medicalConditions: e.target.value })}
+                />
+              </div>
+              <div className="form-field">
+                <label htmlFor={`${fid}-edit-allergy`}>Allergies</label>
+                <input id={`${fid}-edit-allergy`}
+                  type="text"
+                  value={editForm.allergies}
+                  onChange={(e) => setEditForm({ ...editForm, allergies: e.target.value })}
+                />
+              </div>
+              <div className="form-field">
+                <label htmlFor={`${fid}-edit-em-name`}>Emergency contact name</label>
+                <input id={`${fid}-edit-em-name`}
+                  type="text"
+                  value={editForm.emergencyContactName}
+                  onChange={(e) => setEditForm({ ...editForm, emergencyContactName: e.target.value })}
+                />
+              </div>
+              <div className="form-field">
+                <label htmlFor={`${fid}-edit-em-phone`}>Emergency contact no.</label>
+                <input id={`${fid}-edit-em-phone`}
+                  type="tel"
+                  value={editForm.emergencyContactPhone}
+                  onChange={(e) => setEditForm({ ...editForm, emergencyContactPhone: e.target.value })}
+                />
+              </div>
+              <div className="form-field">
+                <label htmlFor={`${fid}-edit-ann-enr`}>Annual card enrolled</label>
+                <input id={`${fid}-edit-ann-enr`}
+                  type="date"
+                  value={editForm.annualEnrolledOn}
+                  onChange={(e) => setEditForm({ ...editForm, annualEnrolledOn: e.target.value })}
+                />
+              </div>
+              <div className="form-field">
+                <label htmlFor={`${fid}-edit-ann-exp`}>Annual card validity</label>
+                <input id={`${fid}-edit-ann-exp`}
+                  type="date"
+                  value={editForm.annualExpiresOn}
+                  onChange={(e) => setEditForm({ ...editForm, annualExpiresOn: e.target.value })}
+                />
+              </div>
               <div className="form-field is-full">
                 <label htmlFor={`${fid}-notes-1`}>Notes</label>
                 <input id={`${fid}-notes-1`}
@@ -1952,12 +2213,26 @@ export function GymApp({
             </p>
 
             <dl className="drawer-facts">
-              <div><dt>Plan</dt><dd>{d.planType === "annual" ? "Annual" : "Monthly"}</dd></div>
+              <div><dt>Package</dt><dd>{domainPlanLabel(d.planType)}{d.planType === "consumable" && d.sessionsRemaining !== null ? ` (${d.sessionsRemaining}/${d.sessionsTotal ?? d.sessionsRemaining} sessions left)` : ""}</dd></div>
+              <div><dt>Tier</dt><dd>{memberTierLabel(d.memberTier)}</dd></div>
               <div><dt>Ends</dt><dd className="tabular">{shortDay(d.expiresOn, todayDateStr)}</dd></div>
               <div><dt>Last visit</dt><dd className="tabular">{lastVisitLabel(d, todayDateStr)}</dd></div>
               <div><dt>Visits</dt><dd className="tabular">{d.totalCheckins}</dd></div>
               <div><dt>Phone</dt><dd className="tabular">{d.phone || "None"}</dd></div>
               <div><dt>Email</dt><dd className="drawer-email">{d.email || "None"}</dd></div>
+              {d.dateOfBirth && (
+                <div><dt>Date of birth</dt><dd className="tabular">{formatShortDate(d.dateOfBirth)}{d.age !== null ? ` (${d.age} yrs)` : ""}</dd></div>
+              )}
+              {d.address && <div><dt>Address</dt><dd>{d.address}</dd></div>}
+              {(d.emergencyContactName || d.emergencyContactPhone) && (
+                <div><dt>Emergency</dt><dd className="tabular">{[d.emergencyContactName, d.emergencyContactPhone].filter(Boolean).join(" · ")}</dd></div>
+              )}
+              {d.medicalConditions && <div><dt>Medical</dt><dd>{d.medicalConditions}</dd></div>}
+              {d.allergies && <div><dt>Allergies</dt><dd>{d.allergies}</dd></div>}
+              {(d.annualEnrolledOn || d.annualExpiresOn) && (
+                <div><dt>Annual card</dt><dd className="tabular">{[d.annualEnrolledOn ? formatShortDate(d.annualEnrolledOn) : "", d.annualExpiresOn ? `valid ${formatShortDate(d.annualExpiresOn)}` : ""].filter(Boolean).join(" · ")}</dd></div>
+              )}
+              {d.waiverAcceptedAt && <div><dt>Waiver</dt><dd className="tabular">Signed {shortDay(d.waiverAcceptedAt, todayDateStr)}</dd></div>}
               <div><dt>Branch</dt><dd>{d.branchName}</dd></div>
               <div><dt>Joined</dt><dd className="tabular">{shortDay(d.joinedOn, todayDateStr)}</dd></div>
               <div className="pin-row">
@@ -1992,7 +2267,7 @@ export function GymApp({
                 {drawerDetail.cycles.map((c) => (
                   <li key={c.id}>
                     <span>
-                      {c.is_renewal ? "Renewal" : "Registration"}, {c.plan_type === "annual" ? "annual" : "monthly"}
+                      {c.is_renewal ? "Renewal" : "Registration"}, {domainPlanLabel(parsePlanType(c.plan_type))}
                     </span>
                     <span className="tabular muted">
                       {shortDay(c.starts_on, todayDateStr)} to {shortDay(c.expires_on, todayDateStr)}
@@ -2012,6 +2287,7 @@ export function GymApp({
                     <li key={a.id}>
                       <span className="tabular">
                         {shortDay(a.checked_in_at, todayDateStr)} {a.checked_in_at.slice(11, 16)}
+                        {a.checked_out_at ? ` – ${a.checked_out_at.slice(11, 16)}` : ""}
                       </span>
                       {branchId === null && <span className="muted">{a.branch_name}</span>}
                     </li>
@@ -2091,12 +2367,25 @@ export function GymApp({
                 <label htmlFor={`${fid}-extend-membership-by-0`}>Extend membership by</label>
                 <select id={`${fid}-extend-membership-by-0`}
                   value={renewPlan}
-                  onChange={(e) => setRenewPlan(e.target.value === "annual" ? "annual" : "monthly")}
+                  onChange={(e) => setRenewPlan(parsePlanType(e.target.value))}
                 >
-                  <option value="monthly">Monthly (+1 month)</option>
-                  <option value="annual">Annual (+1 year)</option>
+                  {PLAN_OPTIONS.map((opt) => (
+                    <option key={opt.value} value={opt.value}>{opt.label}</option>
+                  ))}
                 </select>
               </div>
+              {renewPlan === "consumable" && (
+                <div className="form-field is-full">
+                  <label htmlFor={`${fid}-renew-sessions-0`}>Consumable sessions</label>
+                  <input id={`${fid}-renew-sessions-0`}
+                    type="number"
+                    min={1}
+                    max={365}
+                    value={renewSessions}
+                    onChange={(e) => setRenewSessions(Number(e.target.value) || 10)}
+                  />
+                </div>
+              )}
               <div className="form-field is-full" style={{ flexDirection: "row", justifyContent: "flex-end", gap: 8 }}>
                 <button type="button" className="btn btn-secondary" onClick={() => setRenewTarget(null)}>
                   Cancel
@@ -2682,8 +2971,8 @@ function timeAgo(manilaStamp: string, now: number = Date.now()): string {
   return days === 1 ? "Yesterday" : `${days} days ago`;
 }
 
-function planLabel(plan: "monthly" | "annual"): string {
-  return plan === "annual" ? "Annual" : "Monthly";
+function planLabel(plan: PlanType): string {
+  return domainPlanLabel(plan);
 }
 
 /** The one thing staff at the door should know about a visitor, or nothing when the membership is fine. */
@@ -2992,8 +3281,23 @@ function SignupTicketDialog({
           </div>
           <div>
             <dt>Plan interest</dt>
-            <dd>{planLabel(ticket.planInterest)}</dd>
+            <dd>{domainPlanLabel(ticket.planInterest)}</dd>
           </div>
+          {ticket.dateOfBirth && (
+            <div><dt>Date of birth</dt><dd className="tabular">{formatShortDate(ticket.dateOfBirth)}</dd></div>
+          )}
+          {ticket.address && (
+            <div><dt>Address</dt><dd>{ticket.address}</dd></div>
+          )}
+          {(ticket.emergencyContactName || ticket.emergencyContactPhone) && (
+            <div><dt>Emergency</dt><dd className="tabular">{[ticket.emergencyContactName, ticket.emergencyContactPhone].filter(Boolean).join(" · ")}</dd></div>
+          )}
+          {ticket.medicalConditions && (
+            <div><dt>Medical</dt><dd>{ticket.medicalConditions}</dd></div>
+          )}
+          {ticket.allergies && (
+            <div><dt>Allergies</dt><dd>{ticket.allergies}</dd></div>
+          )}
           {showBranch && (
             <div>
               <dt>Branch</dt>
@@ -3062,11 +3366,12 @@ function SignupTicketDialog({
               <select
                 id={`${ids}-plan`}
                 value={plan}
-                onChange={(e) => setPlan(e.target.value === "annual" ? "annual" : "monthly")}
+                onChange={(e) => setPlan(parsePlanType(e.target.value))}
                 data-autofocus
               >
-                <option value="monthly">Monthly</option>
-                <option value="annual">Annual</option>
+                {PLAN_OPTIONS.map((opt) => (
+                  <option key={opt.value} value={opt.value}>{opt.label}</option>
+                ))}
               </select>
             </div>
             <div className="form-field">

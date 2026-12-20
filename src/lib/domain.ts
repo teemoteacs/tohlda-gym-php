@@ -1,4 +1,6 @@
-export type PlanType = "monthly" | "annual";
+export type PlanType = "monthly" | "quarterly" | "semiannual" | "annual" | "consumable";
+
+export type MemberTier = "member" | "non_member";
 
 export type MembershipState =
   | "active"
@@ -14,6 +16,55 @@ export type TriggerType =
   | "inactive_30d";
 
 export type UserRole = "admin" | "staff";
+
+export const PLAN_OPTIONS: Array<{ value: PlanType; label: string }> = [
+  { value: "monthly", label: "1 Month" },
+  { value: "quarterly", label: "3 Months" },
+  { value: "semiannual", label: "6 Months" },
+  { value: "annual", label: "Annual VIP" },
+  { value: "consumable", label: "Consumable" },
+];
+
+export const TOHLDA_WAIVER_TEXT =
+  "Waiver & Release: Physical exercise carries risk of injury. I voluntarily participate at my own risk and release TOHLDA Fitness Gym, its officers, employees, and management from liability for injuries or property loss. All membership fees, PT sessions, and packages are non-transferable and non-refundable. Membership Freeze (up to 1 month) applies only to annual members on 3- or 6-month plans with medical or official documentation. I also consent to TOHLDA Fitness Gym storing my registration details and photo for membership management (RA 10173).";
+
+export function parsePlanType(raw: unknown): PlanType {
+  switch (String(raw ?? "").toLowerCase()) {
+    case "quarterly":
+      return "quarterly";
+    case "semiannual":
+      return "semiannual";
+    case "annual":
+      return "annual";
+    case "consumable":
+      return "consumable";
+    default:
+      return "monthly";
+  }
+}
+
+export function planLabel(planType: PlanType): string {
+  switch (planType) {
+    case "monthly":
+      return "1 Month";
+    case "quarterly":
+      return "3 Months";
+    case "semiannual":
+      return "6 Months";
+    case "annual":
+      return "Annual VIP";
+    case "consumable":
+      return "Consumable";
+  }
+}
+
+export function parseMemberTier(raw: unknown): MemberTier {
+  return String(raw ?? "").toLowerCase() === "non_member" ? "non_member" : "member";
+}
+
+export function memberTierLabel(tier: MemberTier): string {
+  return tier === "non_member" ? "Non-Member" : "Member";
+}
 
 export interface Branch {
   id: number;
@@ -51,11 +102,23 @@ export interface MemberRow {
   full_name: string;
   phone: string;
   email: string;
+  date_of_birth?: string;
+  address?: string;
+  medical_conditions?: string;
+  allergies?: string;
+  emergency_contact_name?: string;
+  emergency_contact_phone?: string;
+  waiver_accepted_at?: string;
+  member_tier?: string;
+  annual_enrolled_on?: string;
+  annual_expires_on?: string;
   joined_on: string;
   notes: string;
   plan_type: string;
   starts_on: string;
   expires_on: string;
+  sessions_total?: number | null;
+  sessions_remaining?: number | null;
   cycle_count: number;
   renewal_count: number;
   last_checkin_at: string | null;
@@ -71,11 +134,24 @@ export interface MemberSnapshot {
   initials: string;
   phone: string;
   email: string;
+  dateOfBirth: string;
+  age: number | null;
+  address: string;
+  medicalConditions: string;
+  allergies: string;
+  emergencyContactName: string;
+  emergencyContactPhone: string;
+  waiverAcceptedAt: string;
+  memberTier: MemberTier;
+  annualEnrolledOn: string;
+  annualExpiresOn: string;
   joinedOn: string;
   notes: string;
   planType: PlanType;
   startsOn: string;
   expiresOn: string;
+  sessionsTotal: number | null;
+  sessionsRemaining: number | null;
   cycleCount: number;
   renewalCount: number;
   lastCheckinAt: string | null;
@@ -183,18 +259,42 @@ export function addDays(dateStr: string, days: number): string {
   return dt.toISOString().slice(0, 10);
 }
 
-export function computeExpiry(startsOn: string, planType: PlanType): string {
-  const [y, m, d] = startsOn.split("-").map(Number);
-  if (planType === "annual") {
-    const dt = new Date(Date.UTC(y + 1, m - 1, d));
-    return dt.toISOString().slice(0, 10);
-  }
-  const targetMonth = m;
-  const dt = new Date(Date.UTC(y, targetMonth, d));
-  if (dt.getUTCMonth() !== targetMonth % 12) {
-    return new Date(Date.UTC(y, targetMonth + 1, 0)).toISOString().slice(0, 10);
+function addMonths(dateStr: string, months: number): string {
+  const [y, m, d] = dateStr.split("-").map(Number);
+  const totalMonths = m - 1 + months;
+  const targetYear = y + Math.floor(totalMonths / 12);
+  const targetMonth = ((totalMonths % 12) + 12) % 12;
+  const dt = new Date(Date.UTC(targetYear, targetMonth, d));
+  if (dt.getUTCMonth() !== targetMonth) {
+    return new Date(Date.UTC(targetYear, targetMonth + 1, 0)).toISOString().slice(0, 10);
   }
   return dt.toISOString().slice(0, 10);
+}
+
+export function computeExpiry(startsOn: string, planType: PlanType): string {
+  switch (planType) {
+    case "monthly":
+      return addMonths(startsOn, 1);
+    case "quarterly":
+      return addMonths(startsOn, 3);
+    case "semiannual":
+      return addMonths(startsOn, 6);
+    case "annual":
+      return addMonths(startsOn, 12);
+    case "consumable":
+      return addMonths(startsOn, 3);
+  }
+}
+
+export function computeAge(dateOfBirth: string, todayDateStr: string): number | null {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(dateOfBirth)) return null;
+  const [by, bm, bd] = dateOfBirth.split("-").map(Number);
+  const [ty, tm, td] = todayDateStr.split("-").map(Number);
+  let age = ty - by;
+  if (tm < bm || (tm === bm && td < bd)) {
+    age--;
+  }
+  return age >= 0 && age <= 120 ? age : null;
 }
 
 export function diffDays(fromDate: string, toDate: string): number {
@@ -269,14 +369,24 @@ export function toMemberSnapshot(row: MemberRow, todayDateStr: string): MemberSn
   const startsOn = row.starts_on || todayDateStr;
   const joinedOn = row.joined_on || startsOn;
   const daysRemaining = diffDays(todayDateStr, expiresOn);
-  const state = membershipStateFromDays(daysRemaining);
+  const planType = parsePlanType(row.plan_type);
+  const sessionsTotal =
+    row.sessions_total !== undefined && row.sessions_total !== null ? Number(row.sessions_total) : null;
+  const sessionsRemaining =
+    row.sessions_remaining !== undefined && row.sessions_remaining !== null ? Number(row.sessions_remaining) : null;
+
+  const baseState = membershipStateFromDays(daysRemaining);
+  const state: MembershipState =
+    planType === "consumable" && sessionsRemaining !== null && sessionsRemaining <= 0
+      ? "expired"
+      : baseState;
 
   const lastCheckinAt = row.last_checkin_at ? String(row.last_checkin_at) : null;
   const anchorDate = lastCheckinAt ? lastCheckinAt.slice(0, 10) : joinedOn;
   const daysSinceActivity = Math.max(0, diffDays(anchorDate, todayDateStr));
   const cycleCount = Math.max(1, Number(row.cycle_count || 1));
   const renewalCount = Math.max(0, Number(row.renewal_count || 0));
-  const planType: PlanType = row.plan_type === "annual" ? "annual" : "monthly";
+  const dateOfBirth = String(row.date_of_birth || "");
 
   return {
     id: Number(row.id),
@@ -287,11 +397,24 @@ export function toMemberSnapshot(row: MemberRow, todayDateStr: string): MemberSn
     initials: computeInitials(String(row.full_name)),
     phone: String(row.phone || ""),
     email: String(row.email || ""),
+    dateOfBirth,
+    age: computeAge(dateOfBirth, todayDateStr),
+    address: String(row.address || ""),
+    medicalConditions: String(row.medical_conditions || ""),
+    allergies: String(row.allergies || ""),
+    emergencyContactName: String(row.emergency_contact_name || ""),
+    emergencyContactPhone: String(row.emergency_contact_phone || ""),
+    waiverAcceptedAt: String(row.waiver_accepted_at || ""),
+    memberTier: parseMemberTier(row.member_tier),
+    annualEnrolledOn: String(row.annual_enrolled_on || ""),
+    annualExpiresOn: String(row.annual_expires_on || ""),
     joinedOn,
     notes: String(row.notes || ""),
     planType,
     startsOn,
     expiresOn,
+    sessionsTotal,
+    sessionsRemaining,
     cycleCount,
     renewalCount,
     lastCheckinAt,
@@ -336,7 +459,7 @@ export function renderTemplateString(template: string, member: MemberSnapshot, g
     "{{Name}}": member.fullName,
     "{{GymName}}": gymName,
     "{{BranchName}}": member.branchName,
-    "{{PlanType}}": member.planType === "annual" ? "Annual" : "Monthly",
+    "{{PlanType}}": planLabel(member.planType),
     "{{ExpiryDate}}": formatShortDate(member.expiresOn),
     "{{DaysLeft}}": String(Math.max(0, member.daysRemaining)),
     "{{DaysSinceVisit}}": String(member.daysSinceActivity),

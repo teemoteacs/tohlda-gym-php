@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { getDb } from "@/lib/db";
+import { parseMemberTier } from "@/lib/domain";
 import { GymRepository } from "@/lib/repository";
 import { getSession } from "@/lib/session";
 import { apiFailure, readJson } from "@/lib/http";
@@ -45,6 +46,15 @@ export async function PATCH(
       fullName?: string;
       phone?: string;
       email?: string;
+      dateOfBirth?: string;
+      address?: string;
+      medicalConditions?: string;
+      allergies?: string;
+      emergencyContactName?: string;
+      emergencyContactPhone?: string;
+      memberTier?: string;
+      annualEnrolledOn?: string;
+      annualExpiresOn?: string;
       notes?: string;
     };
     const allowedBranch = session.role === "admin" ? null : session.branchId;
@@ -56,6 +66,15 @@ export async function PATCH(
       fullName: String(body.fullName ?? ""),
       phone: String(body.phone ?? ""),
       email: String(body.email ?? ""),
+      dateOfBirth: body.dateOfBirth !== undefined ? String(body.dateOfBirth) : undefined,
+      address: body.address !== undefined ? String(body.address) : undefined,
+      medicalConditions: body.medicalConditions !== undefined ? String(body.medicalConditions) : undefined,
+      allergies: body.allergies !== undefined ? String(body.allergies) : undefined,
+      emergencyContactName: body.emergencyContactName !== undefined ? String(body.emergencyContactName) : undefined,
+      emergencyContactPhone: body.emergencyContactPhone !== undefined ? String(body.emergencyContactPhone) : undefined,
+      memberTier: body.memberTier !== undefined ? parseMemberTier(body.memberTier) : undefined,
+      annualEnrolledOn: body.annualEnrolledOn !== undefined ? String(body.annualEnrolledOn) : undefined,
+      annualExpiresOn: body.annualExpiresOn !== undefined ? String(body.annualExpiresOn) : undefined,
       notes: String(body.notes ?? ""),
     });
     return NextResponse.json({ member });

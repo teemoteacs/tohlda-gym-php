@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import { PLAN_OPTIONS, type PlanType, TOHLDA_WAIVER_TEXT, planLabel } from "@/lib/domain";
 
 const IDLE_MS = 90_000;
 const DONE_MS = 12_000;
@@ -8,11 +9,10 @@ const NOTE_MAX = 300;
 const MAX_BYTES = 150 * 1024;
 const MIN_BYTES = 2 * 1024;
 const CAMERA_MESSAGE = "We need a camera photo to sign you up. Allow camera access in the browser, or ask the front desk.";
-const CONSENT_TEXT =
-  "I agree that TOHLDA Fitness Gym may keep this photo and my details to set up my membership. If my request is declined the photo is deleted.";
+const CONSENT_TEXT = TOHLDA_WAIVER_TEXT;
 
 type Step = "details" | "photo" | "review" | "done";
-type Plan = "monthly" | "annual";
+type Plan = PlanType;
 type Cam = "starting" | "live" | "blocked";
 
 function decodedBytes(dataUrl: string): number {
@@ -56,6 +56,12 @@ export function KioskSignup({ onClose }: { onClose: () => void }) {
   const [fullName, setFullName] = useState("");
   const [phone, setPhone] = useState("");
   const [email, setEmail] = useState("");
+  const [dateOfBirth, setDateOfBirth] = useState("");
+  const [address, setAddress] = useState("");
+  const [medicalConditions, setMedicalConditions] = useState("");
+  const [allergies, setAllergies] = useState("");
+  const [emergencyContactName, setEmergencyContactName] = useState("");
+  const [emergencyContactPhone, setEmergencyContactPhone] = useState("");
   const [plan, setPlan] = useState<Plan | null>(null);
   const [note, setNote] = useState("");
   const [detailsError, setDetailsError] = useState<string | null>(null);
@@ -225,7 +231,7 @@ export function KioskSignup({ onClose }: { onClose: () => void }) {
     if (!fullName.trim()) return setDetailsError("Enter your full name.");
     if (!phone.trim() && !email.trim()) return setDetailsError("Enter a phone number or an email.");
     if (email.trim() && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) return setDetailsError("That email doesn't look right.");
-    if (!plan) return setDetailsError("Choose monthly or annual.");
+    if (!plan) return setDetailsError("Choose a package.");
     setDetailsError(null);
     setStep("photo");
   };
@@ -255,6 +261,12 @@ export function KioskSignup({ onClose }: { onClose: () => void }) {
           fullName: fullName.trim(),
           phone: phone.trim(),
           email: email.trim(),
+          dateOfBirth: dateOfBirth.trim(),
+          address: address.trim(),
+          medicalConditions: medicalConditions.trim(),
+          allergies: allergies.trim(),
+          emergencyContactName: emergencyContactName.trim(),
+          emergencyContactPhone: emergencyContactPhone.trim(),
           planInterest: plan,
           note: note.trim(),
           photo,
@@ -362,14 +374,44 @@ export function KioskSignup({ onClose }: { onClose: () => void }) {
               </div>
               <p id="ksu-contact-hint" className="ksu-hint">Phone or email, at least one.</p>
               <div className="kiosk-field">
-                <span className="kiosk-label" id="ksu-plan-label">Plan</span>
-                <div className="ksu-plans" role="radiogroup" aria-labelledby="ksu-plan-label">
-                  {(["monthly", "annual"] as const).map((p) => (
-                    <button key={p} type="button" role="radio" aria-checked={plan === p} className="ksu-plan" onClick={() => { setPlan(p); setDetailsError(null); }}>
-                      {p === "monthly" ? "Monthly" : "Annual"}
+                <span className="kiosk-label" id="ksu-plan-label">Package</span>
+                <div className="ksu-plans" role="radiogroup" aria-labelledby="ksu-plan-label" style={{ flexWrap: "wrap" }}>
+                  {PLAN_OPTIONS.map((p) => (
+                    <button key={p.value} type="button" role="radio" aria-checked={plan === p.value} className="ksu-plan" onClick={() => { setPlan(p.value); setDetailsError(null); }}>
+                      {p.label}
                     </button>
                   ))}
                 </div>
+              </div>
+              <div className="ksu-pair">
+                <label className="kiosk-field">
+                  <span className="kiosk-label">Date of birth <span className="ksu-opt">(optional)</span></span>
+                  <input className="kiosk-input ksu-input" name="ksu-dob" type="date" value={dateOfBirth} onChange={(e) => setDateOfBirth(e.target.value)} />
+                </label>
+                <label className="kiosk-field">
+                  <span className="kiosk-label">Address <span className="ksu-opt">(optional)</span></span>
+                  <input className="kiosk-input ksu-input" name="ksu-address" type="text" maxLength={260} autoComplete="off" value={address} onChange={(e) => setAddress(e.target.value)} />
+                </label>
+              </div>
+              <div className="ksu-pair">
+                <label className="kiosk-field">
+                  <span className="kiosk-label">Emergency contact <span className="ksu-opt">(optional)</span></span>
+                  <input className="kiosk-input ksu-input" name="ksu-em-name" type="text" maxLength={160} autoComplete="off" value={emergencyContactName} onChange={(e) => setEmergencyContactName(e.target.value)} />
+                </label>
+                <label className="kiosk-field">
+                  <span className="kiosk-label">Emergency no. <span className="ksu-opt">(optional)</span></span>
+                  <input className="kiosk-input ksu-input" name="ksu-em-phone" type="tel" inputMode="tel" maxLength={40} autoComplete="off" value={emergencyContactPhone} onChange={(e) => setEmergencyContactPhone(e.target.value)} />
+                </label>
+              </div>
+              <div className="ksu-pair">
+                <label className="kiosk-field">
+                  <span className="kiosk-label">Medical conditions <span className="ksu-opt">(optional)</span></span>
+                  <input className="kiosk-input ksu-input" name="ksu-med" type="text" maxLength={300} autoComplete="off" value={medicalConditions} onChange={(e) => setMedicalConditions(e.target.value)} />
+                </label>
+                <label className="kiosk-field">
+                  <span className="kiosk-label">Allergies <span className="ksu-opt">(optional)</span></span>
+                  <input className="kiosk-input ksu-input" name="ksu-allergies" type="text" maxLength={240} autoComplete="off" value={allergies} onChange={(e) => setAllergies(e.target.value)} />
+                </label>
               </div>
               <label className="kiosk-field">
                 <span className="kiosk-label">Anything we should know <span className="ksu-opt">(optional)</span></span>
@@ -424,7 +466,14 @@ export function KioskSignup({ onClose }: { onClose: () => void }) {
                   <dt>Name</dt><dd>{fullName.trim()}</dd>
                   {phone.trim() ? (<><dt>Phone</dt><dd className="ksu-num">{phone.trim()}</dd></>) : null}
                   {email.trim() ? (<><dt>Email</dt><dd>{email.trim()}</dd></>) : null}
-                  <dt>Plan</dt><dd>{plan === "annual" ? "Annual" : "Monthly"}</dd>
+                  <dt>Package</dt><dd>{plan ? planLabel(plan) : ""}</dd>
+                  {dateOfBirth.trim() ? (<><dt>Date of birth</dt><dd className="ksu-num">{dateOfBirth.trim()}</dd></>) : null}
+                  {address.trim() ? (<><dt>Address</dt><dd>{address.trim()}</dd></>) : null}
+                  {(emergencyContactName.trim() || emergencyContactPhone.trim()) ? (
+                    <><dt>Emergency</dt><dd>{[emergencyContactName.trim(), emergencyContactPhone.trim()].filter(Boolean).join(" · ")}</dd></>
+                  ) : null}
+                  {medicalConditions.trim() ? (<><dt>Medical</dt><dd>{medicalConditions.trim()}</dd></>) : null}
+                  {allergies.trim() ? (<><dt>Allergies</dt><dd>{allergies.trim()}</dd></>) : null}
                   {note.trim() ? (<><dt>Note</dt><dd>{note.trim()}</dd></>) : null}
                 </dl>
               </div>
