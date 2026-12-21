@@ -164,16 +164,40 @@ function pgUrl(): string | null {
   return url.trim().length > 0 ? url.trim() : null;
 }
 
+function isTransientPgError(err: unknown): boolean {
+  const msg = err instanceof Error ? err.message : String(err ?? "");
+  return /fetch failed|ECONNRESET|ETIMEDOUT|EAI_AGAIN|socket|Connection terminated|57P01|57P03|08006|08001|timeout/i.test(
+    msg
+  );
+}
+
+async function withTransientRetry<T>(fn: () => Promise<T>): Promise<T> {
+  const delays = [250, 600];
+  let lastErr: unknown;
+  for (let attempt = 0; attempt <= delays.length; attempt++) {
+    try {
+      return await fn();
+    } catch (err) {
+      lastErr = err;
+      if (attempt === delays.length || !isTransientPgError(err)) {
+        throw err;
+      }
+      await new Promise((resolve) => setTimeout(resolve, delays[attempt]));
+    }
+  }
+  throw lastErr;
+}
+
 function createPostgresAdapter(connectionString: string): DbAdapter {
   const client = neon(connectionString);
   return {
     dialect: "postgres",
     async query<T = Record<string, unknown>>(sql: string, params: SqlPrimitive[] = []): Promise<T[]> {
-      const rows = await client.query(sql, params);
+      const rows = await withTransientRetry(() => client.query(sql, params));
       return rows as T[];
     },
     async execute(sql: string, params: SqlPrimitive[] = []): Promise<void> {
-      await client.query(sql, params);
+      await withTransientRetry(() => client.query(sql, params));
     },
   };
 }
@@ -293,6 +317,20 @@ async function initializeSchemaAndSeed(adapter: DbAdapter, demo: boolean): Promi
       await adapter.query(`SELECT ${col} FROM ${table} LIMIT 1`);
     } catch {
       await adapter.execute(`ALTER TABLE ${table} ADD COLUMN ${col} ${ddl}`);
+    }
+  }
+
+  // Upgrade existing Neon Postgres databases from the original 2-plan CHECK constraint to all 5 TOHLDA packages.
+  if (adapter.dialect === "postgres") {
+    try {
+      await adapter.execute(
+        "ALTER TABLE membership_cycles DROP CONSTRAINT IF EXISTS membership_cycles_plan_type_check"
+      );
+      await adapter.execute(
+        "ALTER TABLE membership_cycles ADD CONSTRAINT membership_cycles_plan_type_check CHECK (plan_type IN ('monthly', 'quarterly', 'semiannual', 'annual', 'consumable'))"
+      );
+    } catch (err) {
+      console.warn("Skipping membership_cycles plan_type constraint migration:", err);
     }
   }
 

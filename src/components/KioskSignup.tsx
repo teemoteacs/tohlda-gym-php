@@ -49,6 +49,55 @@ function captureJpeg(video: HTMLVideoElement): string | null {
   return null;
 }
 
+function captureImageFile(file: File): Promise<string | null> {
+  return new Promise((resolve) => {
+    const objectUrl = URL.createObjectURL(file);
+    const img = new Image();
+    img.onload = () => {
+      URL.revokeObjectURL(objectUrl);
+      const iw = img.naturalWidth;
+      const ih = img.naturalHeight;
+      if (!iw || !ih) {
+        resolve(null);
+        return;
+      }
+      let scale = Math.min(1, 640 / Math.max(iw, ih));
+      const canvas = document.createElement("canvas");
+      const ctx = canvas.getContext("2d");
+      if (!ctx) {
+        resolve(null);
+        return;
+      }
+      for (let attempt = 0; attempt < 6; attempt++) {
+        canvas.width = Math.max(1, Math.round(iw * scale));
+        canvas.height = Math.max(1, Math.round(ih * scale));
+        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+        for (let q = 0.8; q >= 0.39; q -= 0.1) {
+          const url = canvas.toDataURL("image/jpeg", q);
+          if (!url.startsWith("data:image/jpeg")) {
+            canvas.width = 0;
+            resolve(null);
+            return;
+          }
+          if (decodedBytes(url) < MAX_BYTES) {
+            canvas.width = 0;
+            resolve(url);
+            return;
+          }
+        }
+        scale *= 0.8;
+      }
+      canvas.width = 0;
+      resolve(null);
+    };
+    img.onerror = () => {
+      URL.revokeObjectURL(objectUrl);
+      resolve(null);
+    };
+    img.src = objectUrl;
+  });
+}
+
 const FOCUSABLE = 'button:not([disabled]), input:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
 
 export function KioskSignup({ onClose }: { onClose: () => void }) {
@@ -77,6 +126,7 @@ export function KioskSignup({ onClose }: { onClose: () => void }) {
   const panelRef = useRef<HTMLDivElement>(null);
   const nameRef = useRef<HTMLInputElement>(null);
   const videoRef = useRef<HTMLVideoElement>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const sendingRef = useRef(false);
   const idleRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -241,6 +291,18 @@ export function KioskSignup({ onClose }: { onClose: () => void }) {
     const url = v ? captureJpeg(v) : null;
     if (!url || decodedBytes(url) < MIN_BYTES) {
       setPhotoError("That photo didn't work. Try again.");
+      return;
+    }
+    stopCamera();
+    setPhoto(url);
+  };
+
+  const onFilePick = async (file: File | undefined) => {
+    if (!file) return;
+    setPhotoError(null);
+    const url = await captureImageFile(file);
+    if (!url || decodedBytes(url) < MIN_BYTES) {
+      setPhotoError("That image could not be used. Pick a clearer JPEG or PNG photo.");
       return;
     }
     stopCamera();
@@ -423,11 +485,25 @@ export function KioskSignup({ onClose }: { onClose: () => void }) {
           ) : step === "photo" ? (
             <div className="ksu-form">
               <h2 id="ksu-title" className="ksu-title">Your photo</h2>
+              <input
+                ref={fileInputRef}
+                type="file"
+                accept="image/*"
+                capture="user"
+                style={{ display: "none" }}
+                onChange={(e) => {
+                  const file = e.target.files?.[0];
+                  e.target.value = "";
+                  void onFilePick(file);
+                }}
+              />
               {cam === "blocked" && !photo ? (
                 <div className="ksu-camblock" role="alert">
                   <p>{CAMERA_MESSAGE}</p>
+                  <p className="kiosk-error ksu-error">{photoError ?? ""}</p>
                   <div className="ksu-row">
-                    <button type="button" className="kiosk-submit" onClick={() => void startCamera()} data-autofocus>Try again</button>
+                    <button type="button" className="kiosk-submit" onClick={() => fileInputRef.current?.click()} data-autofocus>Upload photo instead</button>
+                    <button type="button" className="ksu-secondary" onClick={() => void startCamera()}>Retry camera</button>
                     <button type="button" className="ksu-secondary" onClick={finish}>Cancel</button>
                   </div>
                 </div>
