@@ -247,11 +247,11 @@ async function bootstrapProduction(adapter: DbAdapter): Promise<void> {
   if (Number(branchRows[0]?.count ?? 0) === 0) {
     await adapter.execute(
       "INSERT INTO branches (slug, name, address) VALUES ($1, $2, $3) ON CONFLICT (slug) DO NOTHING",
-      ["branch-1", "Branch 1", ""]
+      ["branch-1", "Tohlda Fitness Gym Novaliches", "Novaliches"]
     );
     await adapter.execute(
       "INSERT INTO branches (slug, name, address) VALUES ($1, $2, $3) ON CONFLICT (slug) DO NOTHING",
-      ["branch-2", "Branch 2", ""]
+      ["branch-2", "Tohlda Fitness Gym Bagumbong", "Bagumbong"]
     );
   }
 
@@ -357,11 +357,11 @@ async function initializeSchemaAndSeed(adapter: DbAdapter, demo: boolean): Promi
 
   const [b1] = await adapter.query<{ id: number }>(
     "INSERT INTO branches (slug, name, address) VALUES ($1, $2, $3) RETURNING id",
-    ["branch-1", "Branch 1 (Main)", "TOHLDA Main Floor"]
+    ["branch-1", "Tohlda Fitness Gym Novaliches", "Novaliches"]
   );
   const [b2] = await adapter.query<{ id: number }>(
     "INSERT INTO branches (slug, name, address) VALUES ($1, $2, $3) RETURNING id",
-    ["branch-2", "Branch 2 (North)", "TOHLDA North Annex"]
+    ["branch-2", "Tohlda Fitness Gym Bagumbong", "Bagumbong"]
   );
 
   const [admin] = await adapter.query<{ id: number }>(
